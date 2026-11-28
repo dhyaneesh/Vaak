@@ -3,4 +3,5 @@ node_modules/
 __pycache__/
 .venv/
 web/dist/
+*.tsbuildinfo
 *.mp3

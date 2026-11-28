@@ -123,3 +123,45 @@ def test_cloud_clarifies_low_stt_confidence_without_scoring(mock_sarvam):
     assert response.status_code == 200
     assert response.json()["action"] == "clarify"
     assert response.json()["accuracy"] is None
+
+
+def test_cloud_jd_generation_and_fallback(mock_sarvam, caplog):
+    def upstream_ok(request):
+        assert request.url.path == "/v1/chat/completions"
+        body = json.loads(request.content)
+        assert body["model"] == "sarvam-105b-conversations"
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({
+            "matched_skills": ["FastAPI", "PostgreSQL"],
+            "questions": [{
+                "id": "cloud-q1",
+                "question": "How does FastAPI validate request payloads using Pydantic?",
+                "keyterms": ["Pydantic", "schema", "validation", "422", "type hints"],
+                "rubric": [["pydantic"], ["validation", "validate"], ["422"], ["type hints", "schema"]],
+                "ideal_reframe": "FastAPI uses Python type hints with Pydantic models to validate incoming JSON automatically. Invalid payloads are rejected with a structured HTTP 422 response before reaching handler logic.",
+                "follow_up": "When would you add a custom field validator?",
+                "matched_reason": "Tailored for FastAPI JD",
+            }],
+        })}}]})
+
+    mock_sarvam(upstream_ok)
+    res = client.post("/api/questions/generate", json={
+        "company": "Acme",
+        "role": "Python Intern",
+        "job_description": "FastAPI and PostgreSQL services",
+        "count": 1,
+    })
+    assert res.status_code == 200
+    data = res.json()
+    assert data["mode_used"] == "cloud"
+    assert data["questions"][0]["id"] == "cloud-q1"
+
+    # Graceful fallback on Sarvam HTTP 500
+    mock_sarvam(lambda _req: httpx.Response(500))
+    fallback_res = client.post("/api/questions/generate", json={
+        "job_description": "PostgreSQL and Redis backend APIs",
+        "count": 3,
+    })
+    assert fallback_res.status_code == 200
+    assert fallback_res.json()["mode_used"] == "local"
+    assert len(fallback_res.json()["questions"]) == 3
+    assert "HTTP 500" in caplog.text

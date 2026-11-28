@@ -10,15 +10,21 @@ from starlette.datastructures import UploadFile
 
 from providers import router
 from providers.local_fallback import SAMPLES
-from schemas import Answer, Result
+from schemas import Answer, GenerateQuestionsRequest, GenerateQuestionsResponse, Result
 
 app = FastAPI(title="Voice-First Interview Trainer")
+TRACKS_DIR = Path(__file__).parent / "tracks"
 TRACKS = {
     track: {question["id"]: question for question in json.loads(
-        (Path(__file__).parent / "tracks" / f"{track}.json").read_text(encoding="utf-8")
+        (TRACKS_DIR / f"{track}.json").read_text(encoding="utf-8")
     )}
     for track in ("dsa", "dbms")
 }
+COMPANIES = {
+    pack["id"]: pack
+    for pack in json.loads((TRACKS_DIR / "companies.json").read_text(encoding="utf-8"))
+}
+JD_BANK = json.loads((TRACKS_DIR / "jd_bank.json").read_text(encoding="utf-8"))
 
 
 @app.get("/api/health")
@@ -36,6 +42,42 @@ def tracks() -> dict:
         ]
         for track, questions in TRACKS.items()
     }
+
+
+@app.get("/api/companies")
+def companies() -> list[dict]:
+    return [
+        {
+            "id": pack["id"],
+            "name": pack["name"],
+            "focus": pack["focus"],
+            "tags": pack["tags"],
+            "questions": pack["questions"],
+        }
+        for pack in COMPANIES.values()
+    ]
+
+
+@app.post("/api/questions/generate", response_model=GenerateQuestionsResponse)
+async def generate_questions(
+    payload: GenerateQuestionsRequest,
+    x_sarvam_key: Annotated[str | None, Header()] = None,
+) -> GenerateQuestionsResponse:
+    if not (
+        payload.company_preset
+        or payload.job_description.strip()
+        or payload.company.strip()
+        or payload.role.strip()
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Choose a company preset or enter a company, role, or job description.",
+        )
+    if payload.company_preset and payload.company_preset not in COMPANIES:
+        raise HTTPException(status_code=404, detail="Company preset not found.")
+    return await router.generate_questions(
+        payload, COMPANIES, JD_BANK, TRACKS, request_key=x_sarvam_key,
+    )
 
 
 @app.post("/api/turn", response_model=Result)
@@ -67,7 +109,10 @@ async def repeat(
 async def evaluate(
     answer: Answer, question: dict, key: str | None, wav: bytes | None, repeat: bool = False,
 ) -> Result:
-    terms = [term for item in TRACKS[answer.track].values() for term in item["keyterms"]]
+    if answer.track == "custom":
+        terms = list(question["keyterms"])
+    else:
+        terms = [term for item in TRACKS[answer.track].values() for term in item["keyterms"]]
     return await router.evaluate(answer, question, repeat, request_key=key, wav=wav, keyterms=terms)
 
 
@@ -75,9 +120,11 @@ async def read_answer(request: Request) -> tuple[Answer, bytes | None]:
     wav = None
     try:
         if request.headers.get("content-type", "").startswith("multipart/form-data"):
-            async with request.form(max_files=1, max_fields=10) as form:
+            async with request.form(max_files=1, max_fields=12) as form:
                 fields = dict(form)
                 upload = fields.pop("audio", None)
+                if isinstance(fields.get("custom_question"), str) and fields["custom_question"].strip():
+                    fields["custom_question"] = json.loads(fields["custom_question"])
                 answer = Answer.model_validate(fields)
                 if not isinstance(upload, UploadFile) or answer.sample_id is not None:
                     raise HTTPException(status_code=422, detail="Upload a WAV in the audio field without a sample ID.")
@@ -112,6 +159,10 @@ def wav_duration(data: bytes) -> float:
 
 
 def get_question(answer: Answer) -> dict:
+    if answer.track == "custom":
+        if answer.custom_question is None:
+            raise HTTPException(status_code=422, detail="Provide custom_question when track is custom.")
+        return answer.custom_question.model_dump()
     question = TRACKS[answer.track].get(answer.question_id)
     if question is None:
         raise HTTPException(status_code=404, detail="Question not found in this track.")

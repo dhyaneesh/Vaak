@@ -12,7 +12,8 @@
     "rubric": [
       [
         "hash function",
-        "hashing"
+        "hashing",
+        "hashes"
       ],
       [
         "bucket",
@@ -30,7 +31,8 @@
       ],
       [
         "O(1)",
-        "constant time"
+        "constant time",
+        "constant-time"
       ]
     ],
     "ideal_reframe": "A hash map hashes the key to locate a bucket, giving average constant-time lookup. If keys collide, it resolves the collision with chaining or probing.",

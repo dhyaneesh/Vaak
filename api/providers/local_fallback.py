@@ -8,7 +8,7 @@ import unicodedata
 import aiohttp
 import edge_tts
 
-from schemas import Answer, Result
+from schemas import Answer, CustomQuestion, GenerateQuestionsRequest, GenerateQuestionsResponse, Result
 
 logger = logging.getLogger(__name__)
 INDIC_MARKS = re.escape("".join(
@@ -87,4 +87,120 @@ def evaluate(answer: Answer, question: dict, repeat: bool = False) -> Result:
         wpm=round(60 * len(words) / answer.duration_seconds) if answer.duration_seconds else None,
         reframe=question["ideal_reframe"], follow_up=question["follow_up"],
         spoken_reply=" ".join(spoken_reply.split()[:40]), audio_base64=None,
+    )
+
+
+def _match_phrases(haystack: str, phrases: list[str]) -> list[str]:
+    hits: list[str] = []
+    for phrase in phrases:
+        cleaned = " ".join(WORD.findall(phrase.casefold()))
+        if cleaned and f" {cleaned} " in f" {haystack} ":
+            hits.append(phrase)
+    return hits
+
+
+def generate_questions(
+    req: GenerateQuestionsRequest,
+    company_packs: dict[str, dict],
+    jd_bank: list[dict],
+    base_tracks: dict[str, dict[str, dict]],
+) -> GenerateQuestionsResponse:
+    preset_pack = company_packs.get(req.company_preset or "")
+    has_custom_text = bool(
+        req.job_description.strip() or req.company.strip() or req.role.strip()
+    )
+
+    # Pure 1-click company preset with no custom JD text
+    if preset_pack and not has_custom_text:
+        questions = [CustomQuestion.model_validate(item) for item in preset_pack["questions"][: req.count]]
+        return GenerateQuestionsResponse(
+            mode_used="local",
+            source_label=f"{preset_pack['name']} · Usually Asked",
+            matched_skills=list(preset_pack["tags"]),
+            questions=questions,
+        )
+
+    raw_query = " ".join(part.strip() for part in (req.company, req.role, req.job_description) if part.strip())
+    normalized_query = " ".join(WORD.findall(raw_query.casefold()))
+
+    # Detect if typed company name matches a known company pack
+    matched_company_pack = preset_pack
+    if matched_company_pack is None and req.company.strip():
+        comp_low = req.company.casefold()
+        for pack in company_packs.values():
+            if any(part.strip().casefold() in comp_low for part in pack["name"].split("/")):
+                matched_company_pack = pack
+                break
+
+    # Build deduplicated candidate pool across JD bank, company packs, and core tracks
+    candidates: list[tuple[dict, list[str], bool]] = []
+    seen_ids: set[str] = set()
+
+    def add_candidate(item: dict, extra_skills: list[str], from_company: bool) -> None:
+        if item["id"] in seen_ids:
+            return
+        seen_ids.add(item["id"])
+        candidates.append((item, extra_skills, from_company))
+
+    if matched_company_pack:
+        for item in matched_company_pack["questions"]:
+            add_candidate(item, matched_company_pack["tags"], True)
+    for item in jd_bank:
+        add_candidate(item, item.get("skills", []), False)
+    for pack in company_packs.values():
+        for item in pack["questions"]:
+            add_candidate(item, pack["tags"], False)
+    for track_name, track_items in base_tracks.items():
+        for item in track_items.values():
+            add_candidate(item, [track_name], False)
+
+    scored: list[tuple[int, int, dict, list[str]]] = []
+    for idx, (item, skills, from_company) in enumerate(candidates):
+        skill_hits = _match_phrases(normalized_query, skills)
+        term_hits = _match_phrases(normalized_query, item.get("keyterms", []))
+        rubric_terms = [t for group in item.get("rubric", []) for t in group[:2]]
+        rubric_hits = _match_phrases(normalized_query, rubric_terms)
+        score = (
+            len(skill_hits) * 4
+            + len(term_hits) * 2
+            + min(len(rubric_hits), 3)
+            + (3 if from_company else 0)
+        )
+        matched_labels = list(dict.fromkeys([*skill_hits, *term_hits]))[:3]
+        scored.append((score, -idx, item, matched_labels))
+
+    scored.sort(key=lambda row: (row[0], row[1]), reverse=True)
+    selected = scored[: req.count]
+
+    matched_skills: list[str] = []
+    questions: list[CustomQuestion] = []
+    for score, _neg_idx, item, labels in selected:
+        for label in labels:
+            if label not in matched_skills:
+                matched_skills.append(label)
+        reason = item.get("matched_reason")
+        if labels:
+            reason = f"Matched JD: {', '.join(labels)}"
+        elif score > 0 and matched_company_pack:
+            reason = f"Usually asked for {matched_company_pack['name']}"
+        elif not reason:
+            reason = "Core placement fundamentals"
+        questions.append(CustomQuestion.model_validate({**item, "matched_reason": reason}))
+
+    if req.company.strip() and req.role.strip():
+        source_label = f"{req.company.strip()} · {req.role.strip()}"
+    elif req.company.strip():
+        source_label = f"{req.company.strip()} · Custom Prep"
+    elif req.role.strip():
+        source_label = f"{req.role.strip()} · JD Match"
+    elif matched_company_pack:
+        source_label = f"{matched_company_pack['name']} · Custom JD"
+    else:
+        source_label = "Custom Job Description"
+
+    return GenerateQuestionsResponse(
+        mode_used="local",
+        source_label=source_label,
+        matched_skills=matched_skills[:8],
+        questions=questions,
     )
