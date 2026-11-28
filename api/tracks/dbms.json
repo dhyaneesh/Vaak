@@ -1,0 +1,169 @@
+[
+  {
+    "id": "acid",
+    "question": "What does ACID mean for a database transaction?",
+    "keyterms": [
+      "atomicity",
+      "consistency",
+      "isolation",
+      "durability",
+      "transaction"
+    ],
+    "rubric": [
+      [
+        "atomicity",
+        "all or nothing"
+      ],
+      [
+        "consistency",
+        "constraints"
+      ],
+      [
+        "isolation",
+        "concurrent"
+      ],
+      [
+        "durability",
+        "persist"
+      ],
+      [
+        "transaction"
+      ]
+    ],
+    "ideal_reframe": "ACID stands for atomicity, consistency, isolation, and durability. Together these properties govern which transaction changes take effect, how concurrent transactions interact, and whether committed changes survive a failure.",
+    "follow_up": "Which ACID property helps protect a committed balance after a crash?"
+  },
+  {
+    "id": "index",
+    "question": "How does a B-tree index speed up a query, and what is its cost?",
+    "keyterms": [
+      "B-tree",
+      "sorted",
+      "range",
+      "writes",
+      "space"
+    ],
+    "rubric": [
+      [
+        "B-tree",
+        "balanced tree"
+      ],
+      [
+        "sorted",
+        "ordered"
+      ],
+      [
+        "range"
+      ],
+      [
+        "writes",
+        "insert",
+        "update"
+      ],
+      [
+        "space",
+        "storage"
+      ]
+    ],
+    "ideal_reframe": "A B-tree index stores ordered keys in a balanced tree, so the database can seek to a key and scan a range. The index takes additional storage and must be maintained when indexed data changes.",
+    "follow_up": "When might a database choose a table scan even when an index exists?"
+  },
+  {
+    "id": "join",
+    "question": "How does a left join differ from an inner join?",
+    "keyterms": [
+      "left",
+      "matching",
+      "unmatched",
+      "null",
+      "both"
+    ],
+    "rubric": [
+      [
+        "left"
+      ],
+      [
+        "matching",
+        "match"
+      ],
+      [
+        "unmatched"
+      ],
+      [
+        "null"
+      ],
+      [
+        "both"
+      ]
+    ],
+    "ideal_reframe": "An inner join returns rows that satisfy the join condition on both sides. A left join also preserves unmatched left rows and fills their right-side columns with nulls.",
+    "follow_up": "What happens if a left row matches three right rows?"
+  },
+  {
+    "id": "normalization",
+    "question": "Why normalize tables, and what does third normal form address?",
+    "keyterms": [
+      "redundancy",
+      "anomalies",
+      "dependency",
+      "transitive",
+      "key"
+    ],
+    "rubric": [
+      [
+        "redundancy",
+        "duplicate"
+      ],
+      [
+        "anomalies",
+        "anomaly"
+      ],
+      [
+        "dependency",
+        "dependencies"
+      ],
+      [
+        "transitive"
+      ],
+      [
+        "key"
+      ]
+    ],
+    "ideal_reframe": "Normalization reduces redundancy and the risk of insert, update, and delete anomalies. Third normal form addresses dependencies where a non-key attribute determines another non-key attribute, subject to the prime-attribute exception.",
+    "follow_up": "When would you consider denormalizing a schema?"
+  },
+  {
+    "id": "deadlock",
+    "question": "What is a transaction deadlock and how can a database recover?",
+    "keyterms": [
+      "lock",
+      "wait",
+      "cycle",
+      "rollback",
+      "retry"
+    ],
+    "rubric": [
+      [
+        "lock",
+        "locks"
+      ],
+      [
+        "wait",
+        "waiting"
+      ],
+      [
+        "cycle",
+        "circular"
+      ],
+      [
+        "rollback",
+        "abort"
+      ],
+      [
+        "retry"
+      ]
+    ],
+    "ideal_reframe": "A deadlock occurs when transactions form a cycle while waiting for each other's locks. The database can break the cycle by aborting a transaction, which the application can retry.",
+    "follow_up": "How can a consistent order of lock acquisition prevent deadlocks?"
+  }
+]

@@ -1,0 +1,174 @@
+[
+  {
+    "id": "hash-map",
+    "question": "How does a hash map look up a key, and what happens when keys collide?",
+    "keyterms": [
+      "hash function",
+      "bucket",
+      "collision",
+      "chaining",
+      "O(1)"
+    ],
+    "rubric": [
+      [
+        "hash function",
+        "hashing"
+      ],
+      [
+        "bucket",
+        "index"
+      ],
+      [
+        "collision",
+        "collisions",
+        "collide"
+      ],
+      [
+        "chaining",
+        "open addressing",
+        "probing"
+      ],
+      [
+        "O(1)",
+        "constant time"
+      ]
+    ],
+    "ideal_reframe": "A hash map hashes the key to locate a bucket, giving average constant-time lookup. If keys collide, it resolves the collision with chaining or probing.",
+    "follow_up": "How does the load factor affect lookup time?"
+  },
+  {
+    "id": "binary-search",
+    "question": "How does binary search find a target in a sorted array?",
+    "keyterms": [
+      "sorted",
+      "middle",
+      "half",
+      "compare",
+      "O(log n)"
+    ],
+    "rubric": [
+      [
+        "sorted"
+      ],
+      [
+        "middle",
+        "midpoint"
+      ],
+      [
+        "half"
+      ],
+      [
+        "compare",
+        "comparison"
+      ],
+      [
+        "O(log n)",
+        "logarithmic"
+      ]
+    ],
+    "ideal_reframe": "Binary search compares the target with the middle element of a sorted array. Each comparison discards half of the remaining range, so the search takes logarithmic time.",
+    "follow_up": "How would you find the first occurrence of a duplicate?"
+  },
+  {
+    "id": "queue",
+    "question": "When would you use a queue instead of a stack?",
+    "keyterms": [
+      "FIFO",
+      "LIFO",
+      "enqueue",
+      "dequeue",
+      "breadth first"
+    ],
+    "rubric": [
+      [
+        "FIFO",
+        "first in first out"
+      ],
+      [
+        "LIFO",
+        "last in first out"
+      ],
+      [
+        "enqueue"
+      ],
+      [
+        "dequeue"
+      ],
+      [
+        "breadth first",
+        "BFS",
+        "scheduling"
+      ]
+    ],
+    "ideal_reframe": "A queue serves items in insertion order, which is useful for breadth-first search and scheduling. A stack removes the most recently added item first, which suits backtracking.",
+    "follow_up": "How would you implement a queue using two stacks?"
+  },
+  {
+    "id": "merge-sort",
+    "question": "How does merge sort work, and what resources does it use?",
+    "keyterms": [
+      "divide",
+      "merge",
+      "recursive",
+      "O(n log n)",
+      "O(n)"
+    ],
+    "rubric": [
+      [
+        "divide",
+        "split"
+      ],
+      [
+        "merge"
+      ],
+      [
+        "recursive",
+        "recursion"
+      ],
+      [
+        "O(n log n)",
+        "linearithmic"
+      ],
+      [
+        "O(n)",
+        "linear space"
+      ]
+    ],
+    "ideal_reframe": "Merge sort recursively divides the array and merges the sorted halves. It takes O(n log n) time and typically uses O(n) extra array space.",
+    "follow_up": "What makes a merge sort implementation stable?"
+  },
+  {
+    "id": "cycle",
+    "question": "How do you detect a cycle in a singly linked list?",
+    "keyterms": [
+      "slow",
+      "fast",
+      "two steps",
+      "meet",
+      "null"
+    ],
+    "rubric": [
+      [
+        "slow"
+      ],
+      [
+        "fast"
+      ],
+      [
+        "two steps",
+        "twice"
+      ],
+      [
+        "meet",
+        "meeting",
+        "same node"
+      ],
+      [
+        "null",
+        "end"
+      ]
+    ],
+    "ideal_reframe": "Move one pointer one step at a time and the other two steps at a time. If they meet there is a cycle, and if the fast pointer reaches the end there is no cycle.",
+    "follow_up": "How would you locate the start of the cycle?"
+  }
+]
