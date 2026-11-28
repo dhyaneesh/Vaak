@@ -65,3 +65,15 @@ def test_repeat():
     assert result["accuracy"] == 10
     assert result["code_switch_percent"] == 0
     assert result["wpm"] is None
+
+
+def test_devanagari_and_tamil_tokens_keep_combining_marks():
+    response = client.post("/api/turn", json={
+        **QUESTION,
+        "transcript": "hash function से bucket मिलता है। अगर collision हो तो chaining करते हैं।",
+        "duration_seconds": 6.5,
+    })
+    assert response.status_code == 200
+    result = response.json()
+    assert result["code_switched_tokens"] == ["से", "मिलता", "है", "अगर", "हो", "तो", "करते", "हैं"]
+    assert result["wpm"] == 120

@@ -3,6 +3,7 @@ import base64
 from collections import Counter
 import logging
 import re
+import unicodedata
 
 import aiohttp
 import edge_tts
@@ -10,7 +11,14 @@ import edge_tts
 from schemas import Answer, Result
 
 logger = logging.getLogger(__name__)
-WORD = re.compile(r"[^\W_]+(?:[’'-][^\W_]+)*")
+INDIC_MARKS = re.escape("".join(
+    chr(code)
+    for start, end in ((0x0900, 0x097F), (0x0B80, 0x0BFF), (0x0C00, 0x0C7F))
+    for code in range(start, end + 1)
+    if unicodedata.category(chr(code)).startswith("M")
+))
+WORD_CHAR = rf"(?:[^\W_]|[{INDIC_MARKS}])"
+WORD = re.compile(rf"{WORD_CHAR}+(?:[’'-]{WORD_CHAR}+)*")
 FILLERS = ("um", "uh", "like", "basically", "actually")
 MIXED_WORDS = frozenset(
     "hai hain ho hota hoti hote mein me ka ki ke ko se aur ya yeh ye woh agar toh "
