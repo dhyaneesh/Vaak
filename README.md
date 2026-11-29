@@ -1,4 +1,9 @@
-# Vaak
+<p align="center">
+  <img src="web/public/favicon.svg" alt="Vaak icon" width="64" height="64">
+</p>
+
+<h1 align="center">Vaak</h1>
+<p align="center"><strong>Think naturally. Speak clearly.</strong></p>
 
 Vaak is a voice-first mock interview and viva trainer for students at Tier-2 and Tier-3 colleges in India. It was built for Build for Bharat Round 2, Inclusive Education.
 
@@ -20,6 +25,12 @@ Open [Vaak on port 3000](http://localhost:3000). In GitHub Codespaces, open forw
 2. Start an interview and answer in your own words. For a mic-free demo, open the bundled samples in setup and pick a Hinglish or Tanglish answer.
 3. Review the English reframe and coaching, then repeat the answer. Use the text input if speech recognition or a microphone is unavailable.
 4. Check technical accuracy, words per minute, filler count, and code-switch percentage. The scorecard includes replays when audio was captured or a sample was used.
+
+## Design
+
+Vaak is designed as a personal voice instrument. The segmented Vaak Signal keeps speech at the center of the recording view. Warm graphite surfaces, brushed brass controls, and fine borders frame the question and transcript. LED-inspired indicators pair color with a text label, and monospace readouts make timing and scores easy to scan.
+
+Setup, recording, coaching, and comparison each give the learner one task to focus on. The first take captures how they naturally explain the concept. The English repeat gives them a second take to hear and compare.
 
 ## Local and cloud modes
 
