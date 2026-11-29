@@ -1,40 +1,56 @@
-import type { SampleClip } from "../types";
+import type {
+  ComfortLanguage,
+  CoreTrackId,
+  SampleClip,
+  SampleLanguageCode,
+  SampleTopic,
+} from "../types";
 
-export const SAMPLE_CLIPS: SampleClip[] = [
+const languageCodes: Record<ComfortLanguage, SampleLanguageCode> = {
+  Hindi: "hi",
+  Tamil: "ta",
+  Telugu: "te",
+};
+
+const topics: {
+  id: SampleTopic;
+  track: CoreTrackId;
+  title: string;
+  durations: Record<SampleLanguageCode, number>;
+}[] = [
   {
-    id: "hash-map-hi",
+    id: "hash-map",
     track: "dsa",
-    questionId: "hash-map",
-    comfortLanguage: "Hindi",
     title: "Hash map lookup & collisions",
-    subtitle: "DSA · Hinglish · 10s WAV",
-    durationSeconds: 10,
-    url: "/samples/hash-map-hi.wav",
-    previewTranscript:
-      "Hash function se bucket milta hai. Agar collision ho toh chaining karte hain. Lookup O(1) hota hai.",
+    durations: { hi: 9.79, ta: 9.96, te: 9.12 },
   },
   {
-    id: "binary-search-ta",
+    id: "binary-search",
     track: "dsa",
-    questionId: "binary-search",
-    comfortLanguage: "Tamil",
     title: "Binary search on a sorted array",
-    subtitle: "DSA · Tanglish · 10s WAV",
-    durationSeconds: 10,
-    url: "/samples/binary-search-ta.wav",
-    previewTranscript:
-      "Sorted array la middle element compare pannuvom. Ovvoru step layum half discard panni logarithmic time la find pannuvom.",
+    durations: { hi: 11.95, ta: 11.98, te: 11.21 },
   },
   {
-    id: "acid-hi",
+    id: "acid",
     track: "dbms",
-    questionId: "acid",
-    comfortLanguage: "Hindi",
     title: "ACID transaction properties",
-    subtitle: "DBMS · Hinglish · 14s WAV",
-    durationSeconds: 14,
-    url: "/samples/acid-hi.wav",
-    previewTranscript:
-      "Transaction mein atomicity ka matlab all or nothing hai. Consistency constraints rakhti hai aur isolation concurrent changes ko handle karta hai. Durability se committed data persist hota hai.",
+    durations: { hi: 15.19, ta: 13.49, te: 13.78 },
   },
 ];
+
+export function getSampleClips(comfortLanguage: ComfortLanguage): SampleClip[] {
+  const languageCode = languageCodes[comfortLanguage];
+  return topics.map((topic) => {
+    const id = `${topic.id}-${languageCode}` as const;
+    return {
+      id,
+      track: topic.track,
+      questionId: topic.id,
+      comfortLanguage,
+      languageCode,
+      title: topic.title,
+      durationSeconds: topic.durations[languageCode],
+      url: `/samples/${id}.wav`,
+    };
+  });
+}

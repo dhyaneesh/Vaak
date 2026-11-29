@@ -21,7 +21,7 @@ import {
   generateQuestions,
   submitAnswer,
 } from "./lib/api";
-import { SAMPLE_CLIPS } from "./lib/samples";
+import { getSampleClips } from "./lib/samples";
 import {
   getSpeechRecognitionCtor,
   TranscriptListener,
@@ -962,7 +962,7 @@ export default function App() {
     return () => monitor.stopImmediate();
   }, [bargeInThreshold, handleBargeIn, micMode, monitoringPlayback, phase]);
 
-  // Run one of the 3 bundled Hinglish/Tanglish WAV clips
+  // Run a bundled clip for the selected comfort language.
   const runBundledSample = useCallback(
     async (clip: SampleClip) => {
       stopAllAudio();
@@ -1792,7 +1792,7 @@ export default function App() {
                 </button>
                 {samplesOpen && (
                   <div className="mt-2.5 flex flex-col gap-1.5">
-                    {SAMPLE_CLIPS.map((clip) => (
+                    {getSampleClips(comfortLanguage).map((clip) => (
                       <button
                         key={clip.id}
                         type="button"
@@ -1804,7 +1804,7 @@ export default function App() {
                           className="font-mono-meta text-[11px]"
                           style={{ color: "var(--text-muted)" }}
                         >
-                          {clip.comfortLanguage === "Tamil" ? "TA" : "HI"} · {clip.durationSeconds}s
+                          {clip.languageCode.toUpperCase()} · {Math.round(clip.durationSeconds)}s
                         </span>
                       </button>
                     ))}

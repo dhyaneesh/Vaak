@@ -10,7 +10,7 @@ Build a working voice-first mock interview and viva trainer for Tier-2/3 Indian 
 ## Repository Layout
 - `docker-compose.yml`: Two services only (`api` on internal `:8000`, `web` Nginx on `3000:80` depending on `api` healthcheck).
 - `api/`: FastAPI (Python 3.11), `providers/router.py`, `providers/sarvam.py`, `providers/local_fallback.py`, `tracks/dsa.json`, `tracks/dbms.json`.
-- `web/`: Vite + React + TypeScript + Tailwind, `nginx.conf`, `public/samples/` (3 bundled Hinglish/Tanglish WAV clips for 1-click mic-free testing).
+- `web/`: Vite + React + TypeScript + Tailwind, `nginx.conf`, `public/samples/` (9 bundled code-switched WAV clips, 3 per comfort language for 1-click mic-free testing).
 - Nginx must set `client_max_body_size 10m;` and `proxy_read_timeout 60s;`.
 
 ## Verified External API Contract (Sarvam AI — Cloud Mode)
@@ -33,7 +33,7 @@ Trigger Cloud Mode when `SARVAM_API_KEY` env var OR `X-Sarvam-Key` request heade
 
 ## Zero-Key Local Mode Contract
 When no API key is present:
-- **STT:** Accept client browser Web Speech API (`en-IN`) transcript text OR server-side mock transcription for the 3 bundled sample WAV clips so evaluators without microphones can run the full loop.
+- **STT:** Accept client browser Web Speech API (`en-IN`) transcript text OR server-side mock transcription for the 9 bundled sample WAV clips so evaluators without microphones can run the full loop.
 - **Evaluator:** Deterministic Python rubric matcher against `tracks/{track}.json` returning the exact same JSON schema as Cloud Mode (accuracy 0-10, code-switched token list, filler word counts for `um/uh/like/basically/actually`, WPM, 2-sentence interview-English reframe, follow-up question).
 - **TTS:** `edge-tts` (`en-IN-NeerjaNeural`) returning base64 MP3; if outbound network is blocked, return `audio_base64: null` so frontend falls back to `window.speechSynthesis`.
 
