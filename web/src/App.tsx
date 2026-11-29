@@ -2,19 +2,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
 import { TopBar } from "./components/TopBar";
-import { AcousticDial } from "./components/AcousticDial";
-import { WaveformMeter, type WaveformHandle } from "./components/WaveformMeter";
+import { VoiceSignal, type VoiceSignalHandle } from "./components/VoiceSignal";
+import { LevelMeter } from "./components/LevelMeter";
 import { BufferRing } from "./components/BufferRing";
 import { CodeSwitchedText } from "./components/CodeSwitchedText";
 import { AudioReplayCard } from "./components/AudioReplayCard";
-import { ByokModal } from "./components/ByokModal";
+import { ShortcutModal } from "./components/ShortcutModal";
 import { QuestionSourcePanel } from "./components/QuestionSourcePanel";
 import { AnimatedLanguageWord } from "./components/AnimatedLanguageWord";
 import { KeytermChecklist } from "./components/KeytermChecklist";
+import { ReframeCoachBlock } from "./components/ReframeCoachBlock";
 import {
   ApiError,
   fetchCompanies,
   fetchHealth,
+  fetchPhraseAudio,
   fetchTracks,
   generateQuestions,
   submitAnswer,
@@ -25,21 +27,32 @@ import {
   TranscriptListener,
   VoiceSpeaker,
 } from "./lib/speech";
+import { playFieldTone } from "./lib/tones";
 import { WavRecorder } from "./lib/wavRecorder";
 import type {
+  ActiveAudioState,
   BannerNotice,
+  CalibrationStatus,
   ComfortLanguage,
   CompanyPack,
   CustomQuestion,
+  MicCalibrationReport,
   MicMode,
   ModeUsed,
+  PlaybackRate,
   SampleClip,
   SessionPhase,
+  SourceTab,
   TrackId,
   TrackQuestion,
   TracksMap,
   TurnResult,
 } from "./types";
+
+const CALIBRATION_DURATION_MS = 5000;
+const CALIBRATION_NOISY_RMS = 0.055; // ≈ -25.2 dBFS sustained ambient noise
+const CALIBRATION_HIGH_DBFS = -28;
+const CALIBRATION_MODERATE_DBFS = -38;
 
 const FALLBACK_TRACKS: TracksMap = {
   dsa: [
@@ -70,38 +83,69 @@ function summarizeFillers(counts: Record<string, number>): { total: number; deta
   return { total, detail };
 }
 
+const KEYTERM_SYNONYMS: Record<string, string[]> = {
+  "hash function": ["hash function", "hashes", "hashing", "hash code"],
+  "o(1)": ["o(1)", "constant-time", "constant time", "order 1"],
+  "o(log n)": ["o(log n)", "logarithmic", "log n"],
+  "o(n log n)": ["o(n log n)", "n log n"],
+  collision: ["collision", "collide", "collides"],
+  chaining: ["chaining", "probing", "open addressing"],
+  fifo: ["fifo", "first in first out", "first-in first-out"],
+  lifo: ["lifo", "last in first out", "last-in last-out"],
+  "two pointers": ["two pointers", "slow and fast", "tortoise", "floyd"],
+};
+
+function matchKeytermsInText(keyterms: string[], text: string) {
+  const low = text.toLowerCase();
+  return keyterms.map((term) => {
+    const norm = term.toLowerCase();
+    const aliases = KEYTERM_SYNONYMS[norm] ?? [norm];
+    return {
+      term,
+      hit: aliases.some((alias) => low.includes(alias)),
+    };
+  });
+}
+
 export default function App() {
   const shellRef = useRef<HTMLDivElement>(null);
-  const waveformRef = useRef<WaveformHandle>(null);
-  const dockProgressRef = useRef<HTMLDivElement>(null);
-  const holdBtnRef = useRef<HTMLButtonElement>(null);
+  const signalRef = useRef<VoiceSignalHandle>(null);
+  const transportProgressRef = useRef<HTMLDivElement>(null);
   const recorderRef = useRef<WavRecorder | null>(null);
   const listenerRef = useRef<TranscriptListener | null>(null);
   const speakerRef = useRef<VoiceSpeaker | null>(null);
 
   const freezeTimerRef = useRef<number | null>(null);
   const silenceSubmitTimerRef = useRef<number | null>(null);
+  const calibrationTimerRef = useRef<number | null>(null);
+  const calibrationSamplesRef = useRef<{ dbfs: number; rms: number }[]>([]);
+  const calibrationStartedAtRef = useRef(0);
+  const calibrationRunIdRef = useRef(0);
+  const userPickedMicModeRef = useRef(false);
   const transcriptRef = useRef("");
   const confidenceRef = useRef<number | null>(null);
   const hadSpeechRef = useRef(false);
   const phaseRef = useRef<SessionPhase>("IDLE");
+  const isHoldingRef = useRef(false);
+  const micModeRef = useRef<MicMode>("vad");
 
   // App state
   const [tracks, setTracks] = useState<TracksMap>(FALLBACK_TRACKS);
   const [companies, setCompanies] = useState<CompanyPack[]>([]);
-  const [track, setTrack] = useState<TrackId>("dsa");
+  const [sourceTab, setSourceTab] = useState<SourceTab>("dsa");
   const [questionIndex, setQuestionIndex] = useState(0);
   const [comfortLanguage, setComfortLanguage] = useState<ComfortLanguage>("Hindi");
   const [micMode, setMicMode] = useState<MicMode>("vad");
-  const [sarvamKey, setSarvamKey] = useState("");
-  const [byokOpen, setByokOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [samplesOpen, setSamplesOpen] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
   const [modeUsed, setModeUsed] = useState<ModeUsed>("local");
 
-  // Company / JD custom question state (kept strictly in browser memory)
+  // Independent Company pack vs Custom JD state (browser memory only)
   const [selectedCompanyId, setSelectedCompanyId] = useState<string | null>(null);
-  const [customQuestions, setCustomQuestions] = useState<CustomQuestion[]>([]);
-  const [customSourceLabel, setCustomSourceLabel] = useState("");
-  const [matchedSkills, setMatchedSkills] = useState<string[]>([]);
+  const [jdQuestions, setJdQuestions] = useState<CustomQuestion[]>([]);
+  const [jdSourceLabel, setJdSourceLabel] = useState("");
+  const [jdMatchedSkills, setJdMatchedSkills] = useState<string[]>([]);
   const [generatingJd, setGeneratingJd] = useState(false);
 
   // 8-state voice session machine
@@ -109,45 +153,81 @@ export default function App() {
   const [notice, setNotice] = useState<BannerNotice | null>(null);
   const [liveTranscript, setLiveTranscript] = useState("");
   const [manualText, setManualText] = useState("");
-  const [rms, setRms] = useState(0);
-  const [bins, setBins] = useState<number[]>(() => Array(24).fill(0.12));
+  const [dbfs, setDbfs] = useState(-60);
+  const [bins, setBins] = useState<number[]>(() => Array(56).fill(0));
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [noisyRoom, setNoisyRoom] = useState(false);
   const [isHolding, setIsHolding] = useState(false);
+  const [micTesting, setMicTesting] = useState(false);
   const [micUnavailable, setMicUnavailable] = useState(false);
+  const [calibrationStatus, setCalibrationStatus] = useState<CalibrationStatus>("idle");
+  const [calibrationProgress, setCalibrationProgress] = useState(0);
+  const [calibrationRemaining, setCalibrationRemaining] = useState(5);
+  const [calibrationReport, setCalibrationReport] = useState<MicCalibrationReport | null>(null);
 
   // Turn results & browser-memory Blob replay URLs
   const [firstResult, setFirstResult] = useState<TurnResult | null>(null);
   const [repeatResult, setRepeatResult] = useState<TurnResult | null>(null);
   const [originalAudioUrl, setOriginalAudioUrl] = useState<string | null>(null);
   const [repeatAudioUrl, setRepeatAudioUrl] = useState<string | null>(null);
+  const [playbackRate, setPlaybackRate] = useState<PlaybackRate>(1.0);
+  const [activeAudio, setActiveAudio] = useState<ActiveAudioState>({ role: "idle" });
+  const playbackRateRef = useRef<PlaybackRate>(1.0);
+  const activeAudioRef = useRef<ActiveAudioState>({ role: "idle" });
+  const phraseReqIdRef = useRef(0);
 
   phaseRef.current = phase;
+  isHoldingRef.current = isHolding;
+  micModeRef.current = micMode;
+  playbackRateRef.current = playbackRate;
+  activeAudioRef.current = activeAudio;
+
+  const track: TrackId =
+    sourceTab === "dsa" || sourceTab === "dbms" ? sourceTab : "custom";
+
+  const selectedCompanyPack = useMemo(
+    () => companies.find((c) => c.id === selectedCompanyId) ?? companies[0] ?? null,
+    [companies, selectedCompanyId]
+  );
 
   const activeQuestions: (TrackQuestion | CustomQuestion)[] = useMemo(() => {
-    if (track === "custom") {
-      if (customQuestions.length > 0) return customQuestions;
-      if (companies[0]?.questions.length) return companies[0].questions;
-      return FALLBACK_TRACKS.dsa;
+    if (sourceTab === "company") {
+      return selectedCompanyPack?.questions ?? [];
     }
-    return tracks[track] ?? FALLBACK_TRACKS[track];
-  }, [companies, customQuestions, track, tracks]);
+    if (sourceTab === "jd") {
+      return jdQuestions;
+    }
+    return tracks[sourceTab] ?? FALLBACK_TRACKS[sourceTab];
+  }, [jdQuestions, selectedCompanyPack, sourceTab, tracks]);
 
   const currentQuestion =
-    activeQuestions[questionIndex % activeQuestions.length] ?? FALLBACK_TRACKS.dsa[0];
+    activeQuestions[questionIndex % Math.max(1, activeQuestions.length)] ??
+    FALLBACK_TRACKS.dsa[0];
 
   const activeCustomQuestion: CustomQuestion | null =
     track === "custom" && "rubric" in currentQuestion ? currentQuestion : null;
 
   const activeTrackLabel =
-    track === "custom" ? customSourceLabel || "Company / JD" : track.toUpperCase();
+    sourceTab === "company"
+      ? selectedCompanyPack
+        ? `${selectedCompanyPack.name} · Usually Asked`
+        : "Company"
+      : sourceTab === "jd"
+      ? jdSourceLabel || "Custom JD"
+      : sourceTab.toUpperCase();
+
+  const activeTags =
+    sourceTab === "company"
+      ? selectedCompanyPack?.tags ?? []
+      : sourceTab === "jd"
+      ? jdMatchedSkills
+      : [];
 
   const hasSpeechApi = useMemo(
     () => typeof window !== "undefined" && Boolean(getSpeechRecognitionCtor()),
     []
   );
 
-  // Lazy-init audio controllers once
   if (!recorderRef.current) recorderRef.current = new WavRecorder();
   if (!listenerRef.current) listenerRef.current = new TranscriptListener();
   if (!speakerRef.current) speakerRef.current = new VoiceSpeaker();
@@ -161,23 +241,175 @@ export default function App() {
       window.clearTimeout(silenceSubmitTimerRef.current);
       silenceSubmitTimerRef.current = null;
     }
+    if (calibrationTimerRef.current !== null) {
+      window.clearInterval(calibrationTimerRef.current);
+      calibrationTimerRef.current = null;
+    }
   }, []);
 
   const stopAllAudio = useCallback(() => {
+    calibrationRunIdRef.current += 1;
+    phraseReqIdRef.current += 1;
     clearTimers();
     speakerRef.current?.stop();
+    setActiveAudio({ role: "idle" });
     listenerRef.current?.stop();
     recorderRef.current?.stopImmediate();
     setIsHolding(false);
+    setMicTesting(false);
+    setCalibrationStatus((prev) => (prev === "testing" ? "idle" : prev));
+    setCalibrationProgress(0);
+    setDbfs(-60);
+    setBins(Array(56).fill(0));
   }, [clearTimers]);
 
-  // Initial backend health + tracks + company packs fetch (relative /api/* only)
+  const stopCoachPlayback = useCallback(() => {
+    phraseReqIdRef.current += 1;
+    speakerRef.current?.stop();
+    setActiveAudio({ role: "idle" });
+  }, []);
+
+  const togglePlaybackSpeed = useCallback(() => {
+    setPlaybackRate((prev) => (prev === 1.0 ? 0.75 : 1.0));
+  }, []);
+
+  const playCoachingSequence = useCallback((result: TurnResult) => {
+    const steps = [
+      {
+        text: result.spoken_reply,
+        audioBase64: result.audio_base64,
+        rate: 1.0,
+        pauseAfterMs: 450,
+        onStart: () => setActiveAudio({ role: "coach" }),
+        onEnd: () => setActiveAudio({ role: "idle" }),
+      },
+    ];
+    if (result.reframe) {
+      steps.push({
+        text: result.reframe,
+        audioBase64: result.reframe_audio_base64 ?? null,
+        rate: playbackRateRef.current,
+        pauseAfterMs: 0,
+        onStart: () => setActiveAudio({ role: "reframe" }),
+        onEnd: () => setActiveAudio({ role: "idle" }),
+      });
+    }
+    void speakerRef.current?.speakSequence(steps);
+  }, []);
+
+  const playCoachTip = useCallback(() => {
+    if (!firstResult) return;
+    void speakerRef.current?.speak(firstResult.spoken_reply, firstResult.audio_base64, {
+      rate: 1.0,
+      onStart: () => setActiveAudio({ role: "coach" }),
+      onEnd: () => setActiveAudio({ role: "idle" }),
+    });
+  }, [firstResult]);
+
+  const playExactReframe = useCallback(() => {
+    const reframeText = firstResult?.reframe ?? firstResult?.spoken_reply;
+    if (!reframeText) return;
+    void speakerRef.current?.speak(reframeText, firstResult?.reframe_audio_base64, {
+      rate: playbackRateRef.current,
+      onStart: () => setActiveAudio({ role: "reframe" }),
+      onEnd: () => setActiveAudio({ role: "idle" }),
+    });
+  }, [firstResult]);
+
+  const playSentence = useCallback(async (sentence: string, index: number) => {
+    const reqId = ++phraseReqIdRef.current;
+    speakerRef.current?.stop();
+    setActiveAudio({ role: "sentence", index });
+    let audioBase64: string | null = null;
+    try {
+      audioBase64 = await fetchPhraseAudio(sentence);
+    } catch {
+      audioBase64 = null;
+    }
+    if (phraseReqIdRef.current !== reqId || phaseRef.current !== "COACHING") return;
+    await speakerRef.current?.speak(sentence, audioBase64, {
+      rate: playbackRateRef.current,
+      onStart: () => setActiveAudio({ role: "sentence", index }),
+      onEnd: () => setActiveAudio({ role: "idle" }),
+    });
+  }, []);
+
+  const playWord = useCallback(async (word: string) => {
+    const reqId = ++phraseReqIdRef.current;
+    speakerRef.current?.stop();
+    setActiveAudio({ role: "word", word });
+    let audioBase64: string | null = null;
+    try {
+      audioBase64 = await fetchPhraseAudio(word);
+    } catch {
+      audioBase64 = null;
+    }
+    if (phraseReqIdRef.current !== reqId || phaseRef.current !== "COACHING") return;
+    await speakerRef.current?.speak(word, audioBase64, {
+      rate: 0.8,
+      onStart: () => setActiveAudio({ role: "word", word }),
+      onEnd: () => setActiveAudio({ role: "idle" }),
+    });
+  }, []);
+
+  const resumeRepeatCapture = useCallback(() => {
+    if (phaseRef.current !== "REPEAT_LISTEN") return;
+    const prefix = transcriptRef.current.trim();
+    listenerRef.current?.start(
+      (text, conf) => {
+        const combined = prefix ? `${prefix} ${text}`.trim() : text;
+        transcriptRef.current = combined;
+        confidenceRef.current = conf;
+        setLiveTranscript(combined);
+        if (combined.trim().length > 0) hadSpeechRef.current = true;
+      },
+      (errCode) => {
+        if (errCode === "not-allowed") setMicUnavailable(true);
+      }
+    );
+    recorderRef.current?.setCapturePcm(micModeRef.current === "vad");
+  }, []);
+
+  const playReframeInsideRepeat = useCallback(() => {
+    const reframeText = firstResult?.reframe;
+    if (!reframeText || phaseRef.current !== "REPEAT_LISTEN") return;
+
+    if (activeAudioRef.current.role === "reframe") {
+      speakerRef.current?.stop();
+      setActiveAudio({ role: "idle" });
+      resumeRepeatCapture();
+      return;
+    }
+
+    // Pause mic & STT while playing model answer so Vaak never transcribes itself
+    if (freezeTimerRef.current !== null) {
+      window.clearTimeout(freezeTimerRef.current);
+      freezeTimerRef.current = null;
+    }
+    if (silenceSubmitTimerRef.current !== null) {
+      window.clearTimeout(silenceSubmitTimerRef.current);
+      silenceSubmitTimerRef.current = null;
+    }
+    listenerRef.current?.stop();
+    recorderRef.current?.setCapturePcm(false);
+
+    void speakerRef.current?.speak(reframeText, firstResult?.reframe_audio_base64, {
+      rate: playbackRateRef.current,
+      onStart: () => setActiveAudio({ role: "reframe" }),
+      onEnd: () => {
+        setActiveAudio({ role: "idle" });
+        resumeRepeatCapture();
+      },
+    });
+  }, [firstResult, resumeRepeatCapture]);
+
+  // Fetch health + tracks + company packs from relative /api/*
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
         const [health, loadedTracks, loadedCompanies] = await Promise.all([
-          fetchHealth(sarvamKey),
+          fetchHealth(),
           fetchTracks(),
           fetchCompanies(),
         ]);
@@ -187,13 +419,6 @@ export default function App() {
         setCompanies(loadedCompanies);
         if (loadedCompanies.length > 0) {
           setSelectedCompanyId((prev) => prev ?? loadedCompanies[0].id);
-          setCustomQuestions((prev) =>
-            prev.length > 0 ? prev : loadedCompanies[0].questions
-          );
-          setCustomSourceLabel((prev) =>
-            prev || `${loadedCompanies[0].name} · Usually Asked`
-          );
-          setMatchedSkills((prev) => (prev.length > 0 ? prev : loadedCompanies[0].tags));
         }
       } catch (err) {
         if (cancelled) return;
@@ -207,16 +432,10 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [sarvamKey]);
+  }, []);
 
-  // Cleanup on unmount
-  useEffect(() => {
-    return () => {
-      stopAllAudio();
-    };
-  }, [stopAllAudio]);
+  useEffect(() => () => stopAllAudio(), [stopAllAudio]);
 
-  // Revoke previous Blob URLs safely
   const replaceOriginalUrl = useCallback((nextUrl: string | null) => {
     setOriginalAudioUrl((prev) => {
       if (prev && prev.startsWith("blob:")) URL.revokeObjectURL(prev);
@@ -231,73 +450,232 @@ export default function App() {
     });
   }, []);
 
-  // Select one of the 4 curated "usually asked" company packs
+  // Automatic & manual 5-second Microphone Ambient Noise Calibration
+  const runMicCalibration = useCallback(
+    async (auto: boolean) => {
+      const runId = ++calibrationRunIdRef.current;
+      if (calibrationTimerRef.current !== null) {
+        window.clearInterval(calibrationTimerRef.current);
+        calibrationTimerRef.current = null;
+      }
+      recorderRef.current?.stopImmediate();
+
+      if (!auto) {
+        userPickedMicModeRef.current = false;
+        setNotice(null);
+      }
+
+      calibrationSamplesRef.current = [];
+      setNoisyRoom(false);
+      setCalibrationStatus("testing");
+      setCalibrationProgress(0);
+      setCalibrationRemaining(5);
+      setMicTesting(true);
+
+      try {
+        await recorderRef.current?.start(
+          {
+            onFrame: ({ dbfs: levelDb, bins: spectrum, rms }) => {
+              if (calibrationRunIdRef.current !== runId) return;
+              calibrationSamplesRef.current.push({ dbfs: levelDb, rms });
+              setDbfs(levelDb);
+              setBins(spectrum);
+              setNoisyRoom(rms >= CALIBRATION_NOISY_RMS);
+            },
+          },
+          { capturePcm: false, monitorNoise: false }
+        );
+
+        if (calibrationRunIdRef.current !== runId || phaseRef.current !== "IDLE") {
+          recorderRef.current?.stopImmediate();
+          return;
+        }
+
+        setMicUnavailable(false);
+        calibrationStartedAtRef.current = performance.now();
+
+        calibrationTimerRef.current = window.setInterval(() => {
+          if (calibrationRunIdRef.current !== runId || phaseRef.current !== "IDLE") {
+            if (calibrationTimerRef.current !== null) {
+              window.clearInterval(calibrationTimerRef.current);
+              calibrationTimerRef.current = null;
+            }
+            return;
+          }
+
+          const elapsed = performance.now() - calibrationStartedAtRef.current;
+          const progress = Math.min(1, elapsed / CALIBRATION_DURATION_MS);
+          const remaining = Math.max(0, Math.ceil((CALIBRATION_DURATION_MS - elapsed) / 1000));
+          setCalibrationProgress(progress);
+          setCalibrationRemaining(remaining);
+
+          if (elapsed >= CALIBRATION_DURATION_MS) {
+            if (calibrationTimerRef.current !== null) {
+              window.clearInterval(calibrationTimerRef.current);
+              calibrationTimerRef.current = null;
+            }
+            recorderRef.current?.stopImmediate();
+            setMicTesting(false);
+
+            const samples = calibrationSamplesRef.current;
+            const count = samples.length;
+            const avgDbfs =
+              count > 0
+                ? samples.reduce((sum, s) => sum + s.dbfs, 0) / count
+                : -60;
+            const peakDbfs =
+              count > 0
+                ? samples.reduce((mx, s) => Math.max(mx, s.dbfs), -60)
+                : -60;
+            const noisyFrames = samples.filter((s) => s.rms >= CALIBRATION_NOISY_RMS).length;
+            const noisyRatio = count > 0 ? noisyFrames / count : 0;
+
+            const noiseLevel: MicCalibrationReport["noiseLevel"] =
+              avgDbfs >= CALIBRATION_HIGH_DBFS || noisyRatio >= 0.35
+                ? "high"
+                : avgDbfs >= CALIBRATION_MODERATE_DBFS
+                ? "moderate"
+                : "low";
+            const recommendedMode: MicMode = noiseLevel === "high" ? "hold" : "vad";
+
+            const report: MicCalibrationReport = {
+              avgDbfs,
+              peakDbfs,
+              noiseLevel,
+              recommendedMode,
+              noisyRatio,
+              completedAt: Date.now(),
+            };
+
+            setCalibrationReport(report);
+            setCalibrationStatus("done");
+            setCalibrationProgress(1);
+            setCalibrationRemaining(0);
+            setNoisyRoom(noiseLevel === "high");
+            setDbfs(avgDbfs);
+
+            if (!auto || !userPickedMicModeRef.current) {
+              setMicMode(recommendedMode);
+            }
+            if (!auto) {
+              playFieldTone("complete", soundEnabled);
+            }
+          }
+        }, 100);
+      } catch {
+        if (calibrationRunIdRef.current !== runId) return;
+        setMicUnavailable(true);
+        setMicTesting(false);
+        setCalibrationStatus("blocked");
+        setCalibrationProgress(0);
+        if (!auto) {
+          setNotice({
+            tone: "warn",
+            text: "We couldn't hear you. Check your microphone.",
+          });
+          playFieldTone("error", soundEnabled);
+        }
+      }
+    },
+    [soundEnabled]
+  );
+
+  // Auto-run 5-second microphone calibration on initial Setup load
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (phaseRef.current === "IDLE") {
+        void runMicCalibration(true);
+      }
+    }, 180);
+    return () => {
+      window.clearTimeout(timer);
+    };
+    // Intentionally run once on initial mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const toggleMicCheck = useCallback(() => {
+    if (calibrationStatus === "testing" || micTesting) {
+      calibrationRunIdRef.current += 1;
+      if (calibrationTimerRef.current !== null) {
+        window.clearInterval(calibrationTimerRef.current);
+        calibrationTimerRef.current = null;
+      }
+      recorderRef.current?.stopImmediate();
+      setMicTesting(false);
+      setCalibrationStatus(calibrationReport ? "done" : "idle");
+      setCalibrationProgress(0);
+      setDbfs(calibrationReport ? calibrationReport.avgDbfs : -60);
+      setBins(Array(56).fill(0));
+      setNoisyRoom(calibrationReport?.noiseLevel === "high");
+      return;
+    }
+    void runMicCalibration(false);
+  }, [calibrationReport, calibrationStatus, micTesting, runMicCalibration]);
+
   const handleSelectCompanyPreset = useCallback((pack: CompanyPack) => {
-    setTrack("custom");
+    setSourceTab("company");
     setSelectedCompanyId(pack.id);
-    setCustomQuestions(pack.questions);
-    setCustomSourceLabel(`${pack.name} · Usually Asked`);
-    setMatchedSkills(pack.tags);
     setQuestionIndex(0);
     setNotice(null);
   }, []);
 
-  // Generate tailored questions from a pasted JD / Company / Role
   const handleGenerateFromJd = useCallback(
     async (input: { company: string; role: string; jobDescription: string }) => {
       setGeneratingJd(true);
       setNotice(null);
       try {
-        const res = await generateQuestions(
-          {
-            company: input.company,
-            role: input.role,
-            job_description: input.jobDescription,
-            count: 5,
-          },
-          sarvamKey
-        );
-        setTrack("custom");
-        setSelectedCompanyId(null);
-        setCustomQuestions(res.questions);
-        setCustomSourceLabel(res.source_label);
-        setMatchedSkills(res.matched_skills);
+        const res = await generateQuestions({
+          company: input.company,
+          role: input.role,
+          job_description: input.jobDescription,
+          count: 5,
+        });
+        setSourceTab("jd");
+        setJdQuestions(res.questions);
+        setJdSourceLabel(res.source_label);
+        setJdMatchedSkills(res.matched_skills);
         setQuestionIndex(0);
         setModeUsed(res.mode_used);
         setNotice({
           tone: "ok",
-          text:
-            res.mode_used === "cloud"
-              ? `Tailored ${res.questions.length} viva questions with Sarvam Cloud for ${res.source_label}.`
-              : `Matched ${res.questions.length} viva questions locally for ${res.source_label}.`,
+          text: `Prepared ${res.questions.length} questions for ${res.source_label}.`,
         });
       } catch (err) {
         const msg =
           err instanceof ApiError
-            ? `Question generator error (${err.status}): ${err.message}`
-            : "Could not generate questions from /api/questions/generate.";
+            ? `Could not generate questions (${err.status}): ${err.message}`
+            : "Could not reach /api/questions/generate.";
         setNotice({ tone: "error", text: msg });
+        playFieldTone("error", soundEnabled);
       } finally {
         setGeneratingJd(false);
       }
     },
-    [sarvamKey]
+    [soundEnabled]
   );
 
-  // Live matched keyterms during LISTENING
-  const matchedKeyterms = useMemo(() => {
-    const source = (
-      phase === "COACHING" || phase === "SCORECARD"
-        ? firstResult?.transcript ?? liveTranscript
-        : liveTranscript || manualText
-    ).toLowerCase();
-    return currentQuestion.keyterms.map((term) => ({
-      term,
-      hit: source.includes(term.toLowerCase()),
-    }));
-  }, [currentQuestion.keyterms, firstResult, liveTranscript, manualText, phase]);
+  // Concept coverage (ONLY displayed AFTER first answer is submitted!)
+  const firstKeyterms = useMemo(
+    () => matchKeytermsInText(currentQuestion.keyterms, firstResult?.transcript ?? ""),
+    [currentQuestion.keyterms, firstResult?.transcript]
+  );
 
-  // Submit current captured recording / transcript to /api/turn or /api/repeat
+  const repeatKeyterms = useMemo(
+    () =>
+      matchKeytermsInText(
+        currentQuestion.keyterms,
+        phase === "SCORECARD"
+          ? repeatResult?.transcript ?? ""
+          : liveTranscript || manualText
+      ),
+    [currentQuestion.keyterms, liveTranscript, manualText, phase, repeatResult?.transcript]
+  );
+
+  const firstCoveredCount = firstKeyterms.filter((k) => k.hit).length;
+  const repeatCoveredCount = repeatKeyterms.filter((k) => k.hit).length;
+
+  // Submit captured answer to /api/turn or /api/repeat
   const submitCapturedAnswer = useCallback(
     async (isRepeat: boolean, overrideText?: string) => {
       clearTimers();
@@ -315,10 +693,13 @@ export default function App() {
       if (!useCloudWav && !finalTranscript) {
         setNotice({
           tone: "warn",
-          text: "No speech detected yet. Speak into your mic or type your answer below.",
+          text: "We couldn't hear you. Speak again or type your answer below.",
         });
+        playFieldTone("error", soundEnabled);
         return;
       }
+
+      playFieldTone("stop", soundEnabled);
 
       if (recorded?.url) {
         if (isRepeat) replaceRepeatUrl(recorded.url);
@@ -334,7 +715,6 @@ export default function App() {
           track,
           questionId: currentQuestion.id,
           comfortLanguage,
-          sarvamKey,
           transcript: finalTranscript,
           confidence: confidenceRef.current,
           durationSeconds:
@@ -345,18 +725,18 @@ export default function App() {
         });
 
         setModeUsed(result.mode_used);
-        if (sarvamKey.trim() && result.mode_used === "local") {
+        if (modeUsed === "cloud" && result.mode_used === "local") {
           setNotice({
             tone: "warn",
-            text: "Sarvam Cloud degraded to Local Zero-Key fallback for this turn.",
+            text: "Sarvam Cloud was unavailable — evaluated locally instead.",
           });
         }
 
-        // Low-Confidence Retry (action === "clarify") — no score penalty
+        // Low-Confidence Retry (no penalty)
         if (result.action === "clarify") {
           setNotice({
             tone: "warn",
-            text: `Low-confidence audio — no score penalty. ${result.spoken_reply}`,
+            text: `No score penalty — ${result.spoken_reply}`,
           });
           setPhase(isRepeat ? "REPEAT_LISTEN" : "LISTENING");
           speakerRef.current?.speak(result.spoken_reply, result.audio_base64);
@@ -366,18 +746,21 @@ export default function App() {
         if (isRepeat) {
           setRepeatResult(result);
           setPhase("SCORECARD");
+          playFieldTone("complete", soundEnabled);
           speakerRef.current?.speak(result.spoken_reply, result.audio_base64);
         } else {
           setFirstResult(result);
           setPhase("COACHING");
-          speakerRef.current?.speak(result.spoken_reply, result.audio_base64);
+          playFieldTone("coach", soundEnabled);
+          playCoachingSequence(result);
         }
       } catch (err) {
         const msg =
           err instanceof ApiError
             ? `Evaluation error (${err.status}): ${err.message}`
-            : "Network error while contacting /api.";
+            : "Could not reach /api. Check your connection.";
         setNotice({ tone: "error", text: msg });
+        playFieldTone("error", soundEnabled);
         setPhase(isRepeat ? "REPEAT_LISTEN" : "LISTENING");
       }
     },
@@ -388,14 +771,15 @@ export default function App() {
       currentQuestion.id,
       manualText,
       modeUsed,
+      playCoachingSequence,
       replaceOriginalUrl,
       replaceRepeatUrl,
-      sarvamKey,
+      soundEnabled,
       track,
     ]
   );
 
-  // Open microphone + Web Speech + Hostel Noise & 5s Freeze Nudge monitors
+  // Open mic + Web Speech + Hostel Noise & 5s Freeze Nudge
   const beginListening = useCallback(
     async (isRepeat: boolean, activeMicMode: MicMode = micMode) => {
       stopAllAudio();
@@ -409,7 +793,10 @@ export default function App() {
       setMicUnavailable(false);
       setPhase(isRepeat ? "REPEAT_LISTEN" : "LISTENING");
 
-      // 5s Freeze Nudge — encourage student verbally without closing the mic
+      // Play short rising tone just before opening PCM capture
+      playFieldTone("start", soundEnabled);
+
+      // 5s Freeze Nudge (supportive, human wording, never cuts off mic)
       freezeTimerRef.current = window.setTimeout(() => {
         if (
           (phaseRef.current === "LISTENING" || phaseRef.current === "REPEAT_LISTEN") &&
@@ -417,9 +804,9 @@ export default function App() {
           !transcriptRef.current.trim()
         ) {
           const nudgeMsg = isRepeat
-            ? "Take your time. Try reading the two-sentence English reframe at a steady pace."
-            : `Take your time. You can answer in ${comfortLanguage} or mix ${comfortLanguage} and English.`;
-          setNotice({ tone: "ok", text: `5s freeze nudge: ${nudgeMsg}` });
+            ? "Take your time. Continue when you're ready."
+            : `Take your time. You can answer in ${comfortLanguage} or mix in English.`;
+          setNotice({ tone: "ok", text: nudgeMsg });
           speakerRef.current?.speak(nudgeMsg);
         }
       }, 5000);
@@ -429,22 +816,18 @@ export default function App() {
           transcriptRef.current = text;
           confidenceRef.current = conf;
           setLiveTranscript(text);
-          if (text.trim().length > 0) {
-            hadSpeechRef.current = true;
-          }
+          if (text.trim().length > 0) hadSpeechRef.current = true;
         },
         (errCode) => {
-          if (errCode === "not-allowed") {
-            setMicUnavailable(true);
-          }
+          if (errCode === "not-allowed") setMicUnavailable(true);
         }
       );
 
       try {
         await recorderRef.current?.start(
           {
-            onFrame: ({ rms: level, bins: spectrum, elapsedSeconds: sec }) => {
-              setRms(level);
+            onFrame: ({ dbfs: levelDb, bins: spectrum, elapsedSeconds: sec }) => {
+              setDbfs(levelDb);
               setBins(spectrum);
               setElapsedSeconds(sec);
             },
@@ -473,28 +856,17 @@ export default function App() {
                 }, 2400);
               }
             },
-            onHostelNoise: (reason, level) => {
+            onHostelNoise: () => {
               setNoisyRoom(true);
               setMicMode("hold");
               recorderRef.current?.setMonitorNoise(false);
               recorderRef.current?.setCapturePcm(false);
-              const detail =
-                reason === "sustained-floor"
-                  ? `Hostel noise floor stayed high (${level.toFixed(2)} RMS for 3s).`
-                  : "Repeated room noise spikes triggered 2 false starts.";
               const verbalAlert =
-                "Background noise is high. Switched to Hold-to-Speak so room noise will not cut you off.";
-              setNotice({
-                tone: "warn",
-                text: `${detail} Switched automatically to Hold-to-Speak.`,
-              });
+                "Background noise is high. Switched to Hold-to-speak so room noise won't interrupt you.";
+              setNotice({ tone: "warn", text: verbalAlert });
               speakerRef.current?.speak(verbalAlert);
             },
             onMaxDuration: () => {
-              setNotice({
-                tone: "ok",
-                text: "Reached the 30-second clip limit. Submitting your answer now.",
-              });
               submitCapturedAnswer(isRepeat);
             },
           },
@@ -509,16 +881,17 @@ export default function App() {
         if (!speechStarted) {
           setNotice({
             tone: "warn",
-            text: "Microphone access unavailable. Type your answer below or use a bundled sample clip.",
+            text: "We couldn't hear you. Check your microphone or type your answer below.",
           });
         }
       }
     },
-    [comfortLanguage, micMode, stopAllAudio, submitCapturedAnswer]
+    [comfortLanguage, micMode, soundEnabled, stopAllAudio, submitCapturedAnswer]
   );
 
   // Start full voice interview: ASKING -> BUFFER_3S -> LISTENING
   const startVoiceInterview = useCallback(async () => {
+    if (activeQuestions.length === 0) return;
     stopAllAudio();
     setFirstResult(null);
     setRepeatResult(null);
@@ -531,21 +904,21 @@ export default function App() {
     if (phaseRef.current === "ASKING") {
       setPhase("BUFFER_3S");
     }
-  }, [currentQuestion.question, replaceOriginalUrl, replaceRepeatUrl, stopAllAudio]);
+  }, [activeQuestions.length, currentQuestion.question, replaceOriginalUrl, replaceRepeatUrl, stopAllAudio]);
 
   // Barge-In during ASKING or COACHING
   const handleBargeIn = useCallback(() => {
     const isCoaching = phaseRef.current === "COACHING";
-    speakerRef.current?.stop();
-    waveformRef.current?.playBargeInCut();
+    stopCoachPlayback();
+    signalRef.current?.playBargeInCut();
     beginListening(isCoaching);
-  }, [beginListening]);
+  }, [beginListening, stopCoachPlayback]);
 
-  // Run one of the 3 bundled Hinglish/Tanglish WAV clips (1-click mic-free flow)
+  // Run one of the 3 bundled Hinglish/Tanglish WAV clips
   const runBundledSample = useCallback(
     async (clip: SampleClip) => {
       stopAllAudio();
-      setTrack(clip.track);
+      setSourceTab(clip.track);
       const qIdx = (tracks[clip.track] ?? []).findIndex((q) => q.id === clip.questionId);
       setQuestionIndex(qIdx >= 0 ? qIdx : 0);
       setComfortLanguage(clip.comfortLanguage);
@@ -562,54 +935,39 @@ export default function App() {
           track: clip.track,
           questionId: clip.questionId,
           comfortLanguage: clip.comfortLanguage,
-          sarvamKey,
           sampleId: clip.id,
         });
         setModeUsed(result.mode_used);
         setFirstResult(result);
         setPhase("COACHING");
-        speakerRef.current?.speak(result.spoken_reply, result.audio_base64);
+        playFieldTone("coach", soundEnabled);
+        playCoachingSequence(result);
       } catch (err) {
         const msg =
           err instanceof ApiError
             ? `Sample turn failed (${err.status}): ${err.message}`
-            : "Failed to run sample clip against /api/turn.";
+            : "Could not run sample clip against /api/turn.";
         setNotice({ tone: "error", text: msg });
         setPhase("IDLE");
       }
     },
-    [replaceOriginalUrl, replaceRepeatUrl, sarvamKey, stopAllAudio, tracks]
+    [playCoachingSequence, replaceOriginalUrl, replaceRepeatUrl, soundEnabled, stopAllAudio, tracks]
   );
 
-  // Hold-to-Speak pointer handlers
-  const handleHoldStart = () => {
-    if (phase !== "LISTENING" && phase !== "REPEAT_LISTEN") return;
-    speakerRef.current?.stop();
+  const handleHoldStart = useCallback(() => {
+    if (phaseRef.current !== "LISTENING" && phaseRef.current !== "REPEAT_LISTEN") return;
+    if (isHoldingRef.current) return;
+    stopCoachPlayback();
     setIsHolding(true);
     hadSpeechRef.current = true;
     recorderRef.current?.setCapturePcm(true);
-  };
+  }, [stopCoachPlayback]);
 
-  const handleHoldEnd = () => {
-    if (!isHolding) return;
+  const handleHoldEnd = useCallback(() => {
+    if (!isHoldingRef.current) return;
     setIsHolding(false);
-    submitCapturedAnswer(phase === "REPEAT_LISTEN");
-  };
-
-  // Spacebar shortcut for Barge-In during ASKING / COACHING
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== "Space" || byokOpen) return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "BUTTON") return;
-      if (phaseRef.current === "ASKING" || phaseRef.current === "COACHING") {
-        e.preventDefault();
-        handleBargeIn();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [byokOpen, handleBargeIn]);
+    submitCapturedAnswer(phaseRef.current === "REPEAT_LISTEN");
+  }, [submitCapturedAnswer]);
 
   const resetToSetup = useCallback(() => {
     stopAllAudio();
@@ -628,236 +986,212 @@ export default function App() {
     setPhase("IDLE");
   }, [activeQuestions.length, replaceOriginalUrl, replaceRepeatUrl, stopAllAudio]);
 
-  // GSAP Choreography
+  // ===========================================================================
+  // FULL HARDWARE KEYBOARD SHORTCUT SYSTEM (Space, Hold Space, Esc, R, T, N, ?)
+  // ===========================================================================
+  useEffect(() => {
+    const isTyping = (target: EventTarget | null) => {
+      const tag = (target as HTMLElement | null)?.tagName;
+      return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "?" && !isTyping(e.target)) {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+
+      if (e.key === "Escape") {
+        if (shortcutsOpen) {
+          setShortcutsOpen(false);
+          return;
+        }
+        if (phaseRef.current !== "IDLE") {
+          stopCoachPlayback();
+          if (phaseRef.current === "LISTENING" || phaseRef.current === "REPEAT_LISTEN") {
+            resetToSetup();
+          }
+        }
+        return;
+      }
+
+      if (shortcutsOpen || isTyping(e.target)) return;
+
+      if (e.code === "Space") {
+        if ((e.target as HTMLElement | null)?.tagName === "BUTTON") return;
+        if (e.repeat) return;
+        e.preventDefault();
+        const cur = phaseRef.current;
+        if (cur === "IDLE") {
+          startVoiceInterview();
+        } else if (cur === "ASKING" || cur === "COACHING") {
+          handleBargeIn();
+        } else if (cur === "BUFFER_3S") {
+          beginListening(false);
+        } else if (cur === "LISTENING" || cur === "REPEAT_LISTEN") {
+          if (micModeRef.current === "hold") handleHoldStart();
+          else submitCapturedAnswer(cur === "REPEAT_LISTEN");
+        }
+        return;
+      }
+
+      const lower = e.key.toLowerCase();
+      if (lower === "e" && phaseRef.current === "COACHING" && firstResult) {
+        e.preventDefault();
+        if (activeAudioRef.current.role === "reframe") stopCoachPlayback();
+        else playExactReframe();
+      } else if (lower === "e" && phaseRef.current === "REPEAT_LISTEN" && firstResult?.reframe) {
+        e.preventDefault();
+        playReframeInsideRepeat();
+      } else if (
+        lower === "s" &&
+        (phaseRef.current === "COACHING" || phaseRef.current === "REPEAT_LISTEN")
+      ) {
+        e.preventDefault();
+        togglePlaybackSpeed();
+      } else if (lower === "r" && phaseRef.current === "COACHING" && firstResult) {
+        e.preventDefault();
+        if (activeAudioRef.current.role === "coach") stopCoachPlayback();
+        else playCoachTip();
+      } else if (lower === "t" && (phaseRef.current === "COACHING" || phaseRef.current === "SCORECARD")) {
+        e.preventDefault();
+        beginListening(false);
+      } else if (lower === "n" && (phaseRef.current === "COACHING" || phaseRef.current === "SCORECARD")) {
+        e.preventDefault();
+        nextQuestion();
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "Space" && micModeRef.current === "hold" && isHoldingRef.current) {
+        e.preventDefault();
+        handleHoldEnd();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [
+    beginListening,
+    firstResult,
+    handleBargeIn,
+    handleHoldEnd,
+    handleHoldStart,
+    nextQuestion,
+    playCoachTip,
+    playExactReframe,
+    playReframeInsideRepeat,
+    resetToSetup,
+    shortcutsOpen,
+    startVoiceInterview,
+    stopCoachPlayback,
+    submitCapturedAnswer,
+    togglePlaybackSpeed,
+  ]);
+
+  // ===========================================================================
+  // GSAP MOTION — Predictable, Hardware-Grade (200-240ms, cubic-bezier feel)
+  // ===========================================================================
   useGSAP(
     () => {
-      const mm = gsap.matchMedia();
-      mm.add(
-        {
-          reduce: "(prefers-reduced-motion: reduce)",
-          normal: "(prefers-reduced-motion: no-preference)",
-        },
-        (ctx) => {
-          const reduced = Boolean(ctx.conditions?.reduce);
-          const dur = (d: number) => (reduced ? 0 : d);
-
-          const tl = gsap.timeline({ defaults: { ease: "power3.out" } });
-          const heads = shellRef.current?.querySelectorAll('[data-anim="head"]');
-          const cards = shellRef.current?.querySelectorAll('[data-anim="card"]');
-          const reframe = shellRef.current?.querySelectorAll('[data-anim="reframe"]');
-
-          if (heads && heads.length) {
-            tl.from(
-              heads,
-              {
-                autoAlpha: 0,
-                y: reduced ? 0 : 14,
-                duration: dur(0.38),
-                stagger: dur(0.05),
-                clearProps: "transform",
-              },
-              0
-            );
-          }
-          if (cards && cards.length) {
-            tl.from(
-              cards,
-              {
-                autoAlpha: 0,
-                y: reduced ? 0 : 16,
-                duration: dur(0.42),
-                stagger: dur(0.055),
-                clearProps: "transform",
-              },
-              reduced ? 0 : 0.06
-            );
-          }
-          if (reframe && reframe.length) {
-            tl.from(
-              reframe,
-              {
-                autoAlpha: 0,
-                y: reduced ? 0 : 18,
-                scale: reduced ? 1 : 0.985,
-                duration: dur(0.46),
-                ease: "power2.out",
-                clearProps: "transform",
-              },
-              reduced ? 0 : 0.14
-            );
-          }
-
-          if (phase === "SCORECARD") {
-            shellRef.current
-              ?.querySelectorAll<HTMLElement>("[data-count-to]")
-              .forEach((el, idx) => {
-                const fromVal =
-                  el.dataset.countFrom !== undefined ? Number(el.dataset.countFrom) : 0;
-                const toVal = Number(el.dataset.countTo);
-                const decimals = Number(el.dataset.decimals || 0);
-                if (Number.isNaN(toVal)) return;
-                if (reduced) {
-                  el.textContent = toVal.toFixed(decimals);
-                  return;
-                }
-                const proxy = { v: fromVal };
-                tl.to(
-                  proxy,
-                  {
-                    v: toVal,
-                    duration: 0.85,
-                    ease: "power2.out",
-                    onUpdate: () => {
-                      el.textContent = proxy.v.toFixed(decimals);
-                    },
-                  },
-                  0.12 + idx * 0.07
-                );
-              });
-          }
-        },
-        shellRef
-      );
-      return () => mm.revert();
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (reduced) return;
+      const nodes = shellRef.current?.querySelectorAll("[data-reveal]");
+      if (nodes && nodes.length) {
+        gsap.from(nodes, {
+          autoAlpha: 0,
+          y: 8,
+          duration: 0.22,
+          stagger: 0.03,
+          ease: "power2.out",
+          clearProps: "transform",
+        });
+      }
     },
     { scope: shellRef, dependencies: [phase], revertOnUpdate: true }
   );
 
-  // 1. Question Queue & JD Generation Cascade + Active Question Glide (IDLE)
-  const queueSignature = `${track}|${selectedCompanyId ?? ""}|${customSourceLabel}|${activeQuestions.map((q) => q.id).join(",")}`;
-  useGSAP(
-    () => {
-      if (phase !== "IDLE") return;
-      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      if (reduced) return;
-      const rows = shellRef.current?.querySelectorAll("[data-q-row]");
-      const pills = shellRef.current?.querySelectorAll("[data-skill-pill]");
-      const tl = gsap.timeline({ defaults: { ease: "power2.out" } });
-      if (pills && pills.length) {
-        tl.from(
-          pills,
-          { autoAlpha: 0, y: 6, duration: 0.24, stagger: 0.03, clearProps: "transform" },
-          0
-        );
-      }
-      if (rows && rows.length) {
-        tl.from(
-          rows,
-          { autoAlpha: 0, y: 8, duration: 0.26, stagger: 0.035, clearProps: "transform" },
-          0.04
-        );
-      }
-    },
-    { scope: shellRef, dependencies: [queueSignature, phase], revertOnUpdate: true }
-  );
-
-  useGSAP(
-    () => {
-      if (phase !== "IDLE") return;
-      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const el = shellRef.current?.querySelector("[data-active-question]");
-      if (reduced || !el) return;
-      gsap.fromTo(
-        el,
-        { autoAlpha: 0.35, y: 7 },
-        { autoAlpha: 1, y: 0, duration: 0.24, ease: "power2.out", clearProps: "transform" }
-      );
-    },
-    { scope: shellRef, dependencies: [currentQuestion.id, phase] }
-  );
-
-  // 4. 30-Second Clip Progress Rail on Bottom Dock (GPU scaleX) + Hold-to-Speak Pressure Pulse
+  // 30-second clip progress rail on Transport Bar (GPU scaleX)
   useEffect(() => {
-    const bar = dockProgressRef.current;
+    const bar = transportProgressRef.current;
     if (!bar) return;
     const active = phase === "LISTENING" || phase === "REPEAT_LISTEN";
     const ratio = active ? Math.max(0, Math.min(1, elapsedSeconds / 30)) : 0;
     gsap.to(bar, {
       scaleX: ratio,
       autoAlpha: active ? 1 : 0,
-      duration: active ? 0.14 : 0.2,
+      duration: active ? 0.14 : 0.18,
       ease: "none",
       overwrite: "auto",
     });
   }, [elapsedSeconds, phase]);
 
-  useGSAP(
-    () => {
-      const btn = holdBtnRef.current;
-      if (!btn) return;
-      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      if (isHolding && !reduced) {
-        gsap.fromTo(
-          btn,
-          { scale: 0.985, boxShadow: "0 0 0 0px rgba(160, 134, 114, 0.36)" },
-          {
-            scale: 0.975,
-            boxShadow: "0 0 0 8px rgba(160, 134, 114, 0)",
-            duration: 0.85,
-            repeat: -1,
-            ease: "power2.out",
-          }
-        );
-      } else {
-        gsap.set(btn, { clearProps: "transform,boxShadow" });
-      }
-    },
-    { dependencies: [isHolding], revertOnUpdate: true }
-  );
-
-  // 5. Failure-Handler & Status Banner Slide-In (Hostel Noise / 5s Nudge / Clarify / JD Success)
+  // Notice entrance
   useGSAP(
     () => {
       if (!notice) return;
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const banners = shellRef.current?.querySelectorAll("[data-notice-banner]");
-      if (reduced || !banners || !banners.length) return;
+      const el = shellRef.current?.querySelector("[data-notice]");
+      if (reduced || !el) return;
       gsap.fromTo(
-        banners,
-        { autoAlpha: 0, y: -8 },
-        { autoAlpha: 1, y: 0, duration: 0.28, ease: "power2.out", clearProps: "transform" }
+        el,
+        { autoAlpha: 0, y: -6 },
+        { autoAlpha: 1, y: 0, duration: 0.2, ease: "power2.out", clearProps: "transform" }
       );
     },
-    { scope: shellRef, dependencies: [notice?.text, notice?.tone] }
+    { scope: shellRef, dependencies: [notice?.text] }
   );
 
-  const scoreSource = repeatResult ?? firstResult;
-  const accuracyVal = scoreSource?.accuracy ?? firstResult?.accuracy ?? 0;
-  const wpmVal = scoreSource?.wpm ?? firstResult?.wpm ?? 0;
-  const fillersSummary = summarizeFillers(
-    scoreSource?.filler_counts ?? firstResult?.filler_counts ?? {}
-  );
-  const origSwitchPct = firstResult?.code_switch_percent ?? 0;
-  const repSwitchPct = repeatResult?.code_switch_percent ?? 0;
+  // Derived comparison values for Screen 05
+  const take1Acc = firstResult?.accuracy ?? 0;
+  const take2Acc = repeatResult?.accuracy ?? take1Acc;
+  const take1Wpm = firstResult?.wpm;
+  const take2Wpm = repeatResult?.wpm;
+  const take1Switch = firstResult?.code_switch_percent ?? 0;
+  const take2Switch = repeatResult?.code_switch_percent ?? 0;
+  const take1Fillers = summarizeFillers(firstResult?.filler_counts ?? {}).total;
+  const take2Fillers = summarizeFillers(repeatResult?.filler_counts ?? {}).total;
+
+  const comparisonHeadline =
+    take2Acc > take1Acc || take2Switch < take1Switch
+      ? "Clearer on your second take."
+      : "Consistent across both takes.";
+
+  const qNumStr = String(questionIndex + 1).padStart(2, "0");
+  const qTotalStr = String(activeQuestions.length).padStart(2, "0");
 
   return (
-    <div ref={shellRef} className="desk-shell">
+    <div ref={shellRef} className="field-shell">
       <TopBar
         phase={phase}
         modeUsed={modeUsed}
-        hasByok={Boolean(sarvamKey.trim())}
-        onOpenByok={() => setByokOpen(true)}
+        soundEnabled={soundEnabled}
+        onToggleSound={() => setSoundEnabled((s) => !s)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
         onReset={resetToSetup}
       />
 
-      <main className="desk-body">
-        {/* ======================================================= LEFT STAGE (62%) */}
-        <section className="desk-stage" aria-live="polite">
+      <main className="field-body">
+        {/* ======================================================= ZONE A: PRIMARY WORKSPACE */}
+        <section className="field-workspace" aria-live="polite">
+          {/* ------------------------------- SCREEN 01: SETUP */}
           {phase === "IDLE" && (
             <>
-              <div>
-                <span
-                  data-anim="head"
-                  className="font-mono-meta text-[13px]"
-                  style={{ color: "var(--accent)" }}
+              <div data-reveal>
+                <div className="tech-label mb-3">V–01 / PRACTICE STUDIO</div>
+                <h1 className="font-display m-0 text-[clamp(34px,3.8vw,52px)] leading-[1.08]">
+                  Prepare for your next interview.
+                </h1>
+                <p
+                  className="mt-3 mb-0 text-[18px] leading-[1.5]"
+                  style={{ color: "var(--text-secondary)" }}
                 >
-                  VAAK · VOICE VIVA STUDIO
-                </span>
-                <h1
-                  data-anim="head"
-                  className="font-display mt-3.5 mb-3.5 text-[clamp(32px,3.8vw,52px)] leading-[1.08] font-normal"
-                >
-                  Speak technical answers in{" "}
+                  Speak in{" "}
                   <AnimatedLanguageWord
                     language={comfortLanguage}
                     onCycle={() => {
@@ -867,25 +1201,18 @@ export default function App() {
                       );
                     }}
                   />{" "}
-                  + English. Reframe aloud in interview English.
-                </h1>
-                <p
-                  data-anim="head"
-                  className="m-0 max-w-[54ch] text-[17px] leading-[1.55]"
-                  style={{ color: "var(--muted)" }}
-                >
-                  Practice DSA, DBMS, company usually-asked rounds, or paste any job description
-                  for tailored viva questions. Audio stays in your browser.
+                  + English. Learn to explain it clearly in English.
                 </p>
+
                 {notice && (
                   <div
-                    data-notice-banner
-                    className={`notice-box mt-5 ${
+                    data-notice
+                    className={`field-notice mt-4 ${
                       notice.tone === "error"
-                        ? "notice-box--error"
+                        ? "field-notice--danger"
                         : notice.tone === "ok"
-                        ? "notice-box--ok"
-                        : ""
+                        ? "field-notice--ok"
+                        : "field-notice--warn"
                     }`}
                   >
                     {notice.text}
@@ -893,150 +1220,169 @@ export default function App() {
                 )}
               </div>
 
-              <div
-                data-anim="card"
-                className="flex flex-col gap-4 rounded-[18px] border p-6"
-                style={{ borderColor: "var(--line)", background: "var(--surface)" }}
-              >
-                <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
-                  <AcousticDial phase={phase} rms={0} noisy={false} />
-                  <div className="flex-1" data-active-question>
-                    <div
-                      className="font-mono-meta mb-1.5 text-[13px]"
-                      style={{ color: "var(--accent)" }}
-                    >
-                      READY · {activeTrackLabel} · Q{questionIndex + 1} OF {activeQuestions.length}
+              <div data-reveal className="border-t pt-6" style={{ borderColor: "var(--border)" }}>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <span className="tech-label">
+                    SESSION QUEUE / {qTotalStr} QUESTIONS · {activeTrackLabel}
+                  </span>
+                  {activeTags.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {activeTags.slice(0, 5).map((skill) => (
+                        <span
+                          key={skill}
+                          className="font-mono-meta rounded-[4px] border px-2 py-0.5 text-[11px]"
+                          style={{
+                            borderColor: "var(--border)",
+                            background: "var(--surface)",
+                            color: "var(--text-secondary)",
+                          }}
+                        >
+                          {skill}
+                        </span>
+                      ))}
                     </div>
-                    <div className="text-[20px] leading-[1.35]">{currentQuestion.question}</div>
-                    {activeCustomQuestion?.matched_reason && (
-                      <div
-                        className="font-mono-meta mt-2 text-[12px]"
-                        style={{ color: "var(--muted)" }}
-                      >
-                        {activeCustomQuestion.matched_reason}
-                      </div>
-                    )}
-                  </div>
+                  )}
                 </div>
 
-                {track === "custom" && matchedSkills.length > 0 && (
-                  <div
-                    className="flex flex-wrap items-center gap-1.5 border-t pt-3.5"
-                    style={{ borderColor: "var(--line)" }}
-                  >
-                    <span
-                      className="font-mono-meta mr-1 text-[12px]"
-                      style={{ color: "var(--muted)" }}
-                    >
-                      Skills:
-                    </span>
-                    {matchedSkills.map((skill) => (
-                      <span
-                        key={skill}
-                        data-skill-pill
-                        className="font-mono-meta rounded-[5px] border px-2 py-0.5 text-[12px]"
-                        style={{
-                          borderColor: "var(--line)",
-                          background: "var(--bg)",
-                          color: "var(--ink)",
-                        }}
-                      >
-                        {skill}
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                {activeQuestions.length > 1 && (
-                  <div
-                    className="stat-list border-t pt-2"
-                    style={{ borderColor: "var(--line)" }}
-                  >
+                {activeQuestions.length > 0 ? (
+                  <div className="rule-list">
                     {activeQuestions.map((q, idx) => {
                       const selected = idx === questionIndex % activeQuestions.length;
                       return (
                         <button
                           key={q.id}
                           type="button"
-                          data-q-row
                           onClick={() => setQuestionIndex(idx)}
                           aria-pressed={selected}
-                          className="flex w-full cursor-pointer items-baseline gap-3 border-0 bg-transparent px-2.5 py-2.5 text-left text-[14px] transition-colors"
+                          className="flex w-full cursor-pointer items-baseline gap-4 border-0 px-3 py-3.5 text-left transition-colors"
                           style={{
-                            background: selected ? "rgba(160, 134, 114, 0.12)" : "transparent",
-                            color: selected ? "var(--ink)" : "var(--muted)",
-                            borderRadius: "6px",
+                            background: selected ? "var(--surface)" : "transparent",
+                            color: selected ? "var(--text-primary)" : "var(--text-secondary)",
+                            borderLeft: selected ? "2px solid var(--accent)" : "2px solid transparent",
                           }}
                         >
                           <span
                             className="font-mono-meta flex-none text-[12px]"
-                            style={{ color: selected ? "var(--accent)" : "var(--muted)" }}
+                            style={{ color: selected ? "var(--accent)" : "var(--text-muted)" }}
                           >
-                            0{idx + 1}
+                            {String(idx + 1).padStart(2, "0")}
                           </span>
-                          <span className="leading-[1.4]">{q.question}</span>
+                          <span className="text-[16px] leading-[1.45]">{q.question}</span>
                         </button>
                       );
                     })}
+                  </div>
+                ) : (
+                  <div
+                    className="rounded-[6px] border px-4 py-6 text-[14px]"
+                    style={{
+                      borderColor: "var(--border)",
+                      background: "var(--panel)",
+                      color: "var(--text-muted)",
+                    }}
+                  >
+                    Enter a company, role, or job description on the right to generate tailored interview questions.
                   </div>
                 )}
               </div>
             </>
           )}
 
+          {/* ------------------------------- SCREEN 02 & 03: RECORDING / ANALYZING */}
           {(phase === "ASKING" ||
             phase === "BUFFER_3S" ||
             phase === "LISTENING" ||
             phase === "REPEAT_LISTEN" ||
             phase === "THINKING") && (
             <>
-              <div>
-                <div
-                  data-anim="head"
-                  className="mb-4 flex flex-wrap items-center justify-between gap-2"
-                >
-                  <span className="font-mono-meta text-[13px]" style={{ color: "var(--accent)" }}>
+              <div data-reveal>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <span className="tech-label" style={{ color: "var(--accent)" }}>
                     {phase === "REPEAT_LISTEN"
-                      ? `REPEAT IN ENGLISH · ${activeTrackLabel} Q${questionIndex + 1}`
-                      : `${activeTrackLabel} · QUESTION ${questionIndex + 1} OF ${activeQuestions.length}`}
+                      ? `TAKE 02 / ENGLISH REPEAT · QUESTION ${qNumStr} OF ${qTotalStr}`
+                      : phase === "THINKING"
+                      ? `TAKE 01 / PROCESSING · QUESTION ${qNumStr} OF ${qTotalStr}`
+                      : `${activeTrackLabel} / QUESTION ${qNumStr} OF ${qTotalStr}`}
                   </span>
-                  <span className="font-mono-meta text-[13px]" style={{ color: "var(--muted)" }}>
+                  <span className="font-mono-meta text-[12px]" style={{ color: "var(--text-muted)" }}>
                     {formatSeconds(elapsedSeconds)}
                   </span>
                 </div>
 
-                <h2
-                  data-anim="head"
-                  className="font-display m-0 mb-5 text-[clamp(26px,2.8vw,38px)] leading-[1.14] font-normal"
-                >
-                  {phase === "REPEAT_LISTEN" && firstResult?.reframe
+                <h1 className="font-display m-0 text-[clamp(26px,3.1vw,40px)] leading-[1.18]">
+                  {phase === "THINKING"
+                    ? "Analyzing your answer."
+                    : phase === "REPEAT_LISTEN" && firstResult?.reframe
                     ? firstResult.reframe
                     : currentQuestion.question}
-                </h2>
+                </h1>
 
-                {phase === "BUFFER_3S" && (
-                  <BufferRing
-                    language={comfortLanguage}
-                    onComplete={() => beginListening(false)}
-                  />
+                {phase !== "THINKING" && (
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2.5">
+                    <p className="m-0 text-[15px]" style={{ color: "var(--text-secondary)" }}>
+                      {phase === "REPEAT_LISTEN"
+                        ? "Repeat this explanation aloud in English."
+                        : `Speak naturally in ${comfortLanguage} or English.`}
+                    </p>
+
+                    {phase === "REPEAT_LISTEN" && firstResult?.reframe && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={togglePlaybackSpeed}
+                          aria-pressed={playbackRate === 0.75}
+                          className="btn-inst btn-inst--secondary !min-h-[32px] !px-2.5 font-mono-meta !text-[12px]"
+                          style={
+                            playbackRate === 0.75
+                              ? {
+                                  borderColor: "var(--accent)",
+                                  background: "var(--surface-raised)",
+                                  color: "var(--accent)",
+                                }
+                              : undefined
+                          }
+                          data-testid="repeat-speed-toggle-btn"
+                        >
+                          {playbackRate === 0.75 ? "0.75× Slow" : "1.0× Normal"}
+                          <kbd className="keycap !hidden sm:!inline-flex ml-1">S</kbd>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={playReframeInsideRepeat}
+                          className="btn-inst btn-inst--secondary !min-h-[32px] !px-3 !text-[13px]"
+                          style={{
+                            borderColor: "var(--accent)",
+                            background:
+                              activeAudio.role === "reframe"
+                                ? "var(--accent-surface)"
+                                : "transparent",
+                            color: "var(--text-primary)",
+                          }}
+                          data-testid="repeat-hear-answer-btn"
+                        >
+                          {activeAudio.role === "reframe" ? "Stop" : "Hear answer"}
+                          <kbd className="keycap !hidden sm:!inline-flex ml-1">E</kbd>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 )}
 
-                {phase === "ASKING" && (
-                  <div className="notice-box notice-box--ok" data-anim="card">
-                    Vaak is speaking the prompt. Click <strong>Barge in now</strong> or press{" "}
-                    <kbd className="font-mono-meta">Space</kbd> anytime to interrupt and answer.
+                {phase === "BUFFER_3S" && (
+                  <div className="mt-5">
+                    <BufferRing onComplete={() => beginListening(false)} />
                   </div>
                 )}
 
                 {notice && (
                   <div
-                    data-notice-banner
-                    className={`notice-box mt-3 ${
+                    data-notice
+                    className={`field-notice mt-4 ${
                       notice.tone === "error"
-                        ? "notice-box--error"
+                        ? "field-notice--danger"
                         : notice.tone === "ok"
-                        ? "notice-box--ok"
-                        : ""
+                        ? "field-notice--ok"
+                        : "field-notice--warn"
                     }`}
                   >
                     {notice.text}
@@ -1044,139 +1390,131 @@ export default function App() {
                 )}
               </div>
 
-              <div
-                data-anim="card"
-                className="flex flex-col gap-5 rounded-[18px] border p-6 sm:flex-row sm:items-center"
-                style={{ borderColor: "var(--line)", background: "var(--surface)" }}
-              >
-                <AcousticDial phase={phase} rms={rms} noisy={noisyRoom} />
-                <div className="flex-1">
-                  <div
-                    className="font-mono-meta mb-2 text-[13px]"
-                    style={{ color: "var(--muted)" }}
-                  >
-                    {phase === "THINKING"
-                      ? "EVALUATING TRANSCRIPT & PREPARING REFRAME…"
-                      : phase === "REPEAT_LISTEN"
-                      ? "LIVE ENGLISH REPEAT TRANSCRIPT"
-                      : `LIVE TRANSCRIPT · ${comfortLanguage.toUpperCase()} + ENGLISH`}
-                  </div>
-                  <p className="m-0 text-[19px] leading-[1.55]">
+              {/* Signature Vaak Signal — stays stable across Listening & Processing */}
+              <div data-reveal>
+                <VoiceSignal
+                  ref={signalRef}
+                  phase={phase}
+                  bins={bins}
+                  noisy={noisyRoom}
+                  height={120}
+                />
+              </div>
+
+              {/* Live Transcript (only during listening/repeat or when words exist) */}
+              {phase !== "THINKING" && (
+                <div
+                  data-reveal
+                  className="border-t pt-5"
+                  style={{ borderColor: "var(--border)" }}
+                >
+                  <div className="tech-label mb-2">TRANSCRIPT</div>
+                  <p className="m-0 text-[18px] leading-[1.65]">
                     {liveTranscript ? (
                       liveTranscript
                     ) : (
-                      <span style={{ color: "var(--muted)" }}>
+                      <span style={{ color: "var(--text-muted)" }}>
                         {phase === "ASKING"
-                          ? "Listening for barge-in…"
+                          ? "Listening to prompt…"
                           : phase === "BUFFER_3S"
-                          ? "Mic opens automatically after the 3-second ring."
-                          : phase === "THINKING"
-                          ? "Scoring rubric concepts and generating coaching…"
+                          ? "Ready…"
                           : micMode === "hold"
-                          ? "Hold the bronze button below while speaking."
-                          : "Start speaking naturally — Vaak listens hands-free."}
+                          ? "Hold Space or the record button while speaking."
+                          : "Listening…"}
                       </span>
                     )}
                   </p>
 
                   {(phase === "LISTENING" || phase === "REPEAT_LISTEN") &&
                     (micUnavailable || !hasSpeechApi || phase === "REPEAT_LISTEN") && (
-                      <div className="mt-4">
-                        <label
-                          htmlFor="manual-transcript"
-                          className="font-mono-meta mb-1.5 block text-[12px]"
-                          style={{ color: "var(--muted)" }}
-                        >
-                          {micUnavailable || !hasSpeechApi
-                            ? "Browser mic / SpeechRecognition fallback — type or edit transcript"
-                            : "Optional mic-free text input"}
-                        </label>
-                        <div className="flex flex-col gap-2 sm:flex-row">
-                          <input
-                            id="manual-transcript"
-                            type="text"
-                            value={manualText}
-                            onChange={(e) => setManualText(e.target.value)}
-                            placeholder={
-                              phase === "REPEAT_LISTEN"
-                                ? "Type or paste the English reframe…"
-                                : `Type a ${comfortLanguage} + English answer…`
-                            }
-                            className="h-11 flex-1 rounded-[6px] border px-3 text-[15px]"
-                            style={{
-                              borderColor: "var(--line-strong)",
-                              background: "var(--bg)",
-                              color: "var(--ink)",
-                            }}
-                          />
-                          {phase === "REPEAT_LISTEN" && firstResult?.reframe && (
-                            <button
-                              type="button"
-                              className="vaak-btn vaak-btn--secondary !min-h-[44px] !px-3.5 !text-[13px]"
-                              onClick={() => submitCapturedAnswer(true, firstResult.reframe ?? "")}
-                            >
-                              Submit reframe text
-                            </button>
-                          )}
-                        </div>
+                      <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+                        <input
+                          id="manual-transcript"
+                          aria-label="Answer transcript"
+                          type="text"
+                          value={manualText}
+                          onChange={(e) => setManualText(e.target.value)}
+                          placeholder="Type answer…"
+                          className="h-11 flex-1 rounded-[6px] border px-3 text-[15px]"
+                          style={{
+                            borderColor: "var(--border-strong)",
+                            background: "var(--panel)",
+                            color: "var(--text-primary)",
+                          }}
+                        />
+                        {phase === "REPEAT_LISTEN" && firstResult?.reframe && (
+                          <button
+                            type="button"
+                            className="btn-inst btn-inst--secondary !text-[13px]"
+                            onClick={() => submitCapturedAnswer(true, firstResult.reframe ?? "")}
+                          >
+                            Use reframe
+                          </button>
+                        )}
                       </div>
                     )}
                 </div>
-              </div>
+              )}
             </>
           )}
 
+          {/* ------------------------------- SCREEN 04: COACHING */}
           {phase === "COACHING" && firstResult && (
             <>
-              <div>
-                <span
-                  data-anim="head"
-                  className="font-mono-meta text-[13px]"
-                  style={{ color: "var(--accent)" }}
+              <div data-reveal>
+                <div className="tech-label mb-3" style={{ color: "var(--success)" }}>
+                  TAKE 01 COMPLETE
+                </div>
+                <div
+                  className="grid grid-cols-3 gap-4 border-y py-5"
+                  style={{ borderColor: "var(--border)" }}
                 >
-                  COACHING · ACCURACY {(firstResult.accuracy ?? 0).toFixed(1)} / 10 ·{" "}
-                  {firstResult.code_switch_percent ?? 0}% CODE-SWITCHED
-                </span>
-                <h2
-                  data-anim="head"
-                  className="font-display mt-2.5 mb-5 text-[clamp(26px,2.8vw,38px)] leading-[1.14] font-normal"
-                >
-                  Repeat this two-sentence interview-English version aloud.
-                </h2>
+                  <div className="flex flex-col justify-between gap-2">
+                    <div className="tech-label">TECHNICAL ACCURACY</div>
+                    <div className="font-mono-meta text-[clamp(24px,2.4vw,30px)] font-medium leading-none">
+                      {take1Acc.toFixed(1)}
+                      <span className="text-[14px] font-normal" style={{ color: "var(--text-muted)" }}>
+                        /10
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex flex-col justify-between gap-2">
+                    <div className="tech-label">CONCEPT COVERAGE</div>
+                    <div className="font-mono-meta text-[clamp(24px,2.4vw,30px)] font-medium leading-none">
+                      {firstCoveredCount}
+                      <span className="text-[14px] font-normal" style={{ color: "var(--text-muted)" }}>
+                        /{firstKeyterms.length}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex flex-col justify-between gap-2">
+                    <div className="tech-label">SPEECH PACE</div>
+                    <div className="font-mono-meta text-[clamp(24px,2.4vw,30px)] font-medium leading-none">
+                      {take1Wpm ?? "—"}
+                      {take1Wpm && (
+                        <span className="ml-1 text-[12px] font-normal" style={{ color: "var(--text-muted)" }}>
+                          WPM
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
 
                 {notice && (
-                  <div className="notice-box mb-4" data-notice-banner>
+                  <div data-notice className="field-notice field-notice--warn mt-4">
                     {notice.text}
                   </div>
                 )}
-
-                <div
-                  data-anim="reframe"
-                  className="rounded-[18px] border p-6"
-                  style={{ borderColor: "var(--accent-line)", background: "var(--surface)" }}
-                >
-                  <div
-                    className="font-mono-meta mb-2.5 text-[13px]"
-                    style={{ color: "var(--accent)" }}
-                  >
-                    INTERVIEW-ENGLISH REFRAME
-                  </div>
-                  <p className="m-0 text-[22px] leading-[1.5]">
-                    {firstResult.reframe ?? firstResult.spoken_reply}
-                  </p>
-                </div>
               </div>
 
-              <div
-                data-anim="card"
-                className="rounded-[12px] border p-5"
-                style={{ borderColor: "var(--line)", background: "var(--bg)" }}
-              >
-                <div
-                  className="font-mono-meta mb-2 text-[13px]"
-                  style={{ color: "var(--muted)" }}
-                >
-                  YOUR MIXED ANSWER (CODE-SWITCHED TOKENS UNDERLINED)
+              <div data-reveal>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="tech-label">01 / YOUR ANSWER</span>
+                  {take1Switch > 0 && (
+                    <span className="font-mono-meta text-[11px]" style={{ color: "var(--text-muted)" }}>
+                      You used {comfortLanguage} and English ({take1Switch}%)
+                    </span>
+                  )}
                 </div>
                 <CodeSwitchedText
                   text={firstResult.transcript}
@@ -1184,54 +1522,121 @@ export default function App() {
                   muted
                 />
               </div>
+
+              <ReframeCoachBlock
+                spokenReply={firstResult.spoken_reply}
+                reframe={firstResult.reframe ?? firstResult.spoken_reply}
+                playbackRate={playbackRate}
+                activeAudio={activeAudio}
+                onToggleSpeed={togglePlaybackSpeed}
+                onPlayCoachTip={playCoachTip}
+                onPlayReframe={playExactReframe}
+                onPlaySentence={playSentence}
+                onPlayWord={playWord}
+                onStopAudio={stopCoachPlayback}
+              />
             </>
           )}
 
+          {/* ------------------------------- SCREEN 05: TAKE COMPARISON (SCORECARD) */}
           {phase === "SCORECARD" && (
             <>
-              <div>
-                <span
-                  data-anim="head"
-                  className="font-mono-meta text-[13px]"
-                  style={{ color: "var(--accent)" }}
-                >
-                  SCORECARD · {activeTrackLabel} · {currentQuestion.id}
-                </span>
-                <h2
-                  data-anim="head"
-                  className="font-display mt-2.5 mb-5 text-[clamp(26px,2.8vw,38px)] leading-[1.14] font-normal"
-                >
-                  Original mixed answer vs. repeated English answer
+              <div data-reveal>
+                <div className="tech-label mb-2" style={{ color: "var(--success)" }}>
+                  QUESTION {qNumStr} / TAKE COMPARISON
+                </div>
+                <h2 className="font-display m-0 text-[clamp(26px,3vw,36px)] leading-[1.14]">
+                  {comparisonHeadline}
                 </h2>
+              </div>
 
-                <div className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2">
-                  <div data-anim="card" className="h-full">
-                    <AudioReplayCard
-                      label="ORIGINAL MIXED ANSWER"
-                      transcript={firstResult?.transcript ?? ""}
-                      audioUrl={originalAudioUrl}
-                    />
+              {/* Clean First Take vs Second Take Hairline Comparison Table */}
+              <div data-reveal className="border-t" style={{ borderColor: "var(--border)" }}>
+                <div
+                  className="grid grid-cols-[1fr_auto_auto] gap-6 py-2.5 tech-label"
+                  style={{ borderBottom: "1px solid var(--border)" }}
+                >
+                  <span>METRIC</span>
+                  <span className="w-[88px] text-right">FIRST TAKE</span>
+                  <span className="w-[88px] text-right" style={{ color: "var(--accent)" }}>
+                    SECOND TAKE
+                  </span>
+                </div>
+                <div className="rule-list text-[14px]">
+                  <div className="grid grid-cols-[1fr_auto_auto] items-center gap-6 py-3">
+                    <span style={{ color: "var(--text-secondary)" }}>Technical accuracy</span>
+                    <span className="font-mono-meta w-[88px] text-right" style={{ color: "var(--text-muted)" }}>
+                      {take1Acc.toFixed(1)}/10
+                    </span>
+                    <span className="font-mono-meta w-[88px] text-right font-medium">
+                      {take2Acc.toFixed(1)}/10
+                    </span>
                   </div>
-                  <div data-anim="card" className="h-full">
-                    <AudioReplayCard
-                      label="REPEATED ENGLISH ANSWER"
-                      transcript={repeatResult?.transcript ?? ""}
-                      audioUrl={repeatAudioUrl}
-                      accent
-                    />
+                  <div className="grid grid-cols-[1fr_auto_auto] items-center gap-6 py-3">
+                    <span style={{ color: "var(--text-secondary)" }}>Concept coverage</span>
+                    <span className="font-mono-meta w-[88px] text-right" style={{ color: "var(--text-muted)" }}>
+                      {firstCoveredCount}/{firstKeyterms.length}
+                    </span>
+                    <span className="font-mono-meta w-[88px] text-right font-medium">
+                      {repeatCoveredCount}/{repeatKeyterms.length}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-[1fr_auto_auto] items-center gap-6 py-3">
+                    <span style={{ color: "var(--text-secondary)" }}>Code-switching</span>
+                    <span className="font-mono-meta w-[88px] text-right" style={{ color: "var(--text-muted)" }}>
+                      {take1Switch.toFixed(0)}%
+                    </span>
+                    <span
+                      className="font-mono-meta w-[88px] text-right font-medium"
+                      style={{ color: take2Switch < take1Switch ? "var(--success)" : "var(--text-primary)" }}
+                    >
+                      {take2Switch.toFixed(0)}%
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-[1fr_auto_auto] items-center gap-6 py-3">
+                    <span style={{ color: "var(--text-secondary)" }}>Speech pace</span>
+                    <span className="font-mono-meta w-[88px] text-right" style={{ color: "var(--text-muted)" }}>
+                      {take1Wpm ? `${take1Wpm} WPM` : "—"}
+                    </span>
+                    <span className="font-mono-meta w-[88px] text-right font-medium">
+                      {take2Wpm ? `${take2Wpm} WPM` : "—"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-[1fr_auto_auto] items-center gap-6 py-3">
+                    <span style={{ color: "var(--text-secondary)" }}>Filler words</span>
+                    <span className="font-mono-meta w-[88px] text-right" style={{ color: "var(--text-muted)" }}>
+                      {take1Fillers}
+                    </span>
+                    <span className="font-mono-meta w-[88px] text-right font-medium">
+                      {take2Fillers}
+                    </span>
                   </div>
                 </div>
               </div>
 
+              {/* Side-by-Side Audio Replays (Original vs Repeated English) */}
+              <div data-reveal className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2">
+                <AudioReplayCard
+                  label="TAKE 01 / ORIGINAL"
+                  transcript={firstResult?.transcript ?? ""}
+                  audioUrl={originalAudioUrl}
+                />
+                <AudioReplayCard
+                  label="TAKE 02 / ENGLISH REPEAT"
+                  transcript={repeatResult?.transcript ?? ""}
+                  audioUrl={repeatAudioUrl}
+                  accent
+                />
+              </div>
+
               {(repeatResult?.follow_up ?? firstResult?.follow_up) && (
-                <div data-anim="card" className="rail-card">
-                  <div
-                    className="font-mono-meta text-[13px]"
-                    style={{ color: "var(--muted)" }}
-                  >
-                    LIKELY INTERVIEWER FOLLOW-UP
-                  </div>
-                  <div className="mt-1.5 text-[18px] leading-[1.4]">
+                <div
+                  data-reveal
+                  className="border-t pt-5"
+                  style={{ borderColor: "var(--border)" }}
+                >
+                  <div className="tech-label mb-1.5">FOLLOW-UP QUESTION</div>
+                  <div className="text-[17px]">
                     {repeatResult?.follow_up ?? firstResult?.follow_up}
                   </div>
                 </div>
@@ -1240,18 +1645,17 @@ export default function App() {
           )}
         </section>
 
-        {/* ======================================================= RIGHT INSPECTOR RAIL (38%) */}
-        <aside className="desk-rail" aria-label="Session controls and live telemetry">
+        {/* ======================================================= ZONE B: INSPECTOR */}
+        <aside className="field-inspector" aria-label="Instrument controls and signal telemetry">
           {phase === "IDLE" && (
             <>
               <QuestionSourcePanel
-                track={track}
-                tracks={tracks}
+                sourceTab={sourceTab}
                 companies={companies}
                 selectedCompanyId={selectedCompanyId}
                 generating={generatingJd}
-                onSelectTrack={(nextTrack) => {
-                  setTrack(nextTrack);
+                onSelectSource={(nextTab) => {
+                  setSourceTab(nextTab);
                   setQuestionIndex(0);
                   setNotice(null);
                 }}
@@ -1259,19 +1663,14 @@ export default function App() {
                 onGenerateFromJd={handleGenerateFromJd}
               />
 
-              <div data-anim="card">
-                <div
-                  className="font-mono-meta mb-2.5 text-[13px]"
-                  style={{ color: "var(--muted)" }}
-                >
-                  02 · COMFORT LANGUAGE
-                </div>
-                <div className="flex flex-wrap gap-2">
+              <div>
+                <div className="tech-label mb-2">02 / LANGUAGE</div>
+                <div className="seg-bar grid-cols-3">
                   {(["Hindi", "Tamil", "Telugu"] as ComfortLanguage[]).map((lang) => (
                     <button
                       key={lang}
                       type="button"
-                      className="seg-choice"
+                      className="seg-item"
                       aria-pressed={comfortLanguage === lang}
                       onClick={() => setComfortLanguage(lang)}
                     >
@@ -1281,419 +1680,278 @@ export default function App() {
                 </div>
               </div>
 
-              <div data-anim="card">
-                <div
-                  className="font-mono-meta mb-2.5 text-[13px]"
-                  style={{ color: "var(--muted)" }}
-                >
-                  03 · MICROPHONE MODE
-                </div>
-                <div className="flex flex-wrap gap-2">
+              <div>
+                <div className="tech-label mb-2">03 / INPUT</div>
+                <div className="seg-bar grid-cols-2">
                   <button
                     type="button"
-                    className="seg-choice"
+                    className="seg-item"
                     aria-pressed={micMode === "vad"}
-                    onClick={() => setMicMode("vad")}
+                    onClick={() => {
+                      userPickedMicModeRef.current = true;
+                      setMicMode("vad");
+                    }}
                   >
-                    Hands-Free VAD
+                    Hands-free
                   </button>
                   <button
                     type="button"
-                    className="seg-choice"
+                    className="seg-item"
                     aria-pressed={micMode === "hold"}
-                    onClick={() => setMicMode("hold")}
+                    onClick={() => {
+                      userPickedMicModeRef.current = true;
+                      setMicMode("hold");
+                    }}
                   >
-                    Hold-to-Speak
+                    Hold-to-speak
                   </button>
                 </div>
               </div>
 
-              <div data-anim="card" className="rail-card mt-auto">
-                <div
-                  className="font-mono-meta mb-2.5 text-[13px]"
-                  style={{ color: "var(--muted)" }}
+              <button
+                type="button"
+                disabled={activeQuestions.length === 0}
+                className="btn-inst btn-inst--primary w-full !min-h-[46px] !text-[15px]"
+                onClick={startVoiceInterview}
+              >
+                Start session
+              </button>
+
+              <div className="border-t pt-5" style={{ borderColor: "var(--border)" }}>
+                <LevelMeter
+                  dbfs={dbfs}
+                  active={micTesting}
+                  noisy={noisyRoom}
+                  micMode={micMode}
+                  onToggleTest={toggleMicCheck}
+                  testing={micTesting}
+                  calibrationStatus={calibrationStatus}
+                  calibrationProgress={calibrationProgress}
+                  calibrationRemaining={calibrationRemaining}
+                  calibrationReport={calibrationReport}
+                />
+              </div>
+
+              <div className="border-t pt-4" style={{ borderColor: "var(--border)" }}>
+                <button
+                  type="button"
+                  aria-expanded={samplesOpen}
+                  onClick={() => setSamplesOpen((v) => !v)}
+                  className="btn-inst btn-inst--ghost w-full !justify-between !px-0 font-mono-meta !text-[11px] tracking-[0.06em]"
                 >
-                  NO MIC? TEST A BUNDLED WAV CLIP
-                </div>
-                <div className="flex flex-col gap-2">
-                  {SAMPLE_CLIPS.map((clip) => (
-                    <button
-                      key={clip.id}
-                      type="button"
-                      onClick={() => runBundledSample(clip)}
-                      className="vaak-btn vaak-btn--secondary !justify-between !px-3.5 !text-[14px]"
-                    >
-                      <span>{clip.title}</span>
-                      <span
-                        className="font-mono-meta text-[12px]"
-                        style={{ color: "var(--muted)" }}
+                  <span>TRY A SAMPLE (3 CLIPS)</span>
+                  <span>{samplesOpen ? "−" : "+"}</span>
+                </button>
+                {samplesOpen && (
+                  <div className="mt-2.5 flex flex-col gap-1.5">
+                    {SAMPLE_CLIPS.map((clip) => (
+                      <button
+                        key={clip.id}
+                        type="button"
+                        onClick={() => runBundledSample(clip)}
+                        className="btn-inst btn-inst--secondary w-full !min-h-[38px] !justify-between !px-3 !text-[13px]"
                       >
-                        {clip.comfortLanguage === "Tamil" ? "TA" : "HI"} · {clip.durationSeconds}s
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                        <span>{clip.title}</span>
+                        <span
+                          className="font-mono-meta text-[11px]"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {clip.comfortLanguage === "Tamil" ? "TA" : "HI"} · {clip.durationSeconds}s
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </>
           )}
 
+          {/* Active recording / processing: ONLY digital dBFS meter (zero spoilers!) */}
           {(phase === "ASKING" ||
             phase === "BUFFER_3S" ||
             phase === "LISTENING" ||
-            phase === "REPEAT_LISTEN" ||
             phase === "THINKING") && (
-            <>
-              <div data-anim="card" className="rail-card">
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <span className="font-mono-meta text-[13px]" style={{ color: "var(--muted)" }}>
-                    ACOUSTIC FLOOR
-                  </span>
-                  <span
-                    className="font-mono-meta text-[13px]"
-                    style={{ color: noisyRoom ? "var(--warn-ink)" : "var(--muted)" }}
-                  >
-                    {rms.toFixed(2)} RMS {noisyRoom ? "· noisy" : ""}
-                  </span>
-                </div>
-                <WaveformMeter ref={waveformRef} bins={bins} phase={phase} noisy={noisyRoom} />
-                <div
-                  className="font-mono-meta mt-2 text-[12px]"
-                  style={{ color: "var(--muted)" }}
-                >
-                  {micMode === "vad"
-                    ? "Auto-switches to Hold-to-Speak after 3s room noise"
-                    : "Hold-to-Speak active · release button to submit"}
-                </div>
-              </div>
-
-              {phase === "REPEAT_LISTEN" ? (
-                <div data-anim="card" className="rail-card flex-1">
-                  <div
-                    className="font-mono-meta mb-2 text-[13px]"
-                    style={{ color: "var(--muted)" }}
-                  >
-                    KEYTERMS TO INCLUDE ({currentQuestion.keyterms.length})
-                  </div>
-                  <KeytermChecklist
-                    items={matchedKeyterms}
-                    questionId={`${currentQuestion.id}-repeat`}
-                    unhitLabel="pending"
-                  />
-                </div>
-              ) : (
-                <div data-anim="card" className="rail-card flex-1">
-                  <div
-                    className="font-mono-meta mb-2 text-[13px]"
-                    style={{ color: "var(--muted)" }}
-                  >
-                    BLIND VIVA RUBRIC
-                  </div>
-                  <p
-                    className="mt-0 mb-3 text-[14px] leading-[1.5]"
-                    style={{ color: "var(--muted)" }}
-                  >
-                    {currentQuestion.keyterms.length} technical concepts are evaluated silently and
-                    revealed only after you submit your answer.
-                  </p>
-                  <div className="stat-list text-[14px]">
-                    <div className="flex justify-between py-2.5">
-                      <span style={{ color: "var(--muted)" }}>Language mix</span>
-                      <span>{comfortLanguage} + English</span>
-                    </div>
-                    <div className="flex justify-between py-2.5">
-                      <span style={{ color: "var(--muted)" }}>Interrupt prompt</span>
-                      <span className="font-mono-meta text-[13px]">Space / Barge-in</span>
-                    </div>
-                    <div className="flex justify-between py-2.5">
-                      <span style={{ color: "var(--muted)" }}>Silence nudge</span>
-                      <span className="font-mono-meta text-[13px]">After 5s pause</span>
-                    </div>
-                    <div className="flex justify-between py-2.5">
-                      <span style={{ color: "var(--muted)" }}>Clip cap</span>
-                      <span className="font-mono-meta text-[13px]">30 seconds max</span>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </>
+            <LevelMeter
+              dbfs={dbfs}
+              active={phase === "LISTENING"}
+              noisy={noisyRoom}
+              micMode={micMode}
+            />
           )}
 
-          {phase === "COACHING" && firstResult && (
+          {/* Repeat listening: dBFS meter + concept coverage guide */}
+          {phase === "REPEAT_LISTEN" && (
             <>
-              <div data-anim="card" className="rail-card">
+              <LevelMeter
+                dbfs={dbfs}
+                active={true}
+                noisy={noisyRoom}
+                micMode={micMode}
+              />
+              <div className="border-t pt-5" style={{ borderColor: "var(--border)" }}>
                 <div className="mb-2 flex items-center justify-between">
-                  <span className="font-mono-meta text-[13px]" style={{ color: "var(--muted)" }}>
-                    COACH SPOKEN REPLY
+                  <span className="tech-label">CONCEPT COVERAGE</span>
+                  <span className="font-mono-meta text-[12px]" style={{ color: "var(--text-secondary)" }}>
+                    {repeatCoveredCount} / {repeatKeyterms.length}
                   </span>
-                  <button
-                    type="button"
-                    className="vaak-btn vaak-btn--secondary !min-h-[34px] !px-2.5 !text-[12px]"
-                    onClick={() =>
-                      speakerRef.current?.speak(firstResult.spoken_reply, firstResult.audio_base64)
-                    }
-                  >
-                    Replay voice
-                  </button>
-                </div>
-                <WaveformMeter ref={waveformRef} bins={bins} phase={phase} noisy={false} />
-                <p
-                  className="mt-2.5 mb-0 text-[14px] leading-[1.5]"
-                  style={{ color: "var(--muted)" }}
-                >
-                  “{firstResult.spoken_reply}”
-                </p>
-              </div>
-
-              <div data-anim="card" className="rail-card">
-                <div
-                  className="font-mono-meta mb-2 text-[13px]"
-                  style={{ color: "var(--muted)" }}
-                >
-                  FIRST-TURN SNAPSHOT
-                </div>
-                <div className="stat-list text-[14px]">
-                  <div className="flex justify-between py-2.5">
-                    <span>Technical accuracy</span>
-                    <span className="font-mono-meta">
-                      {(firstResult.accuracy ?? 0).toFixed(1)} / 10
-                    </span>
-                  </div>
-                  <div className="flex justify-between py-2.5">
-                    <span>Code-switched share</span>
-                    <span className="font-mono-meta">{firstResult.code_switch_percent ?? 0}%</span>
-                  </div>
-                  <div className="flex justify-between py-2.5">
-                    <span>Pace</span>
-                    <span className="font-mono-meta">
-                      {firstResult.wpm ? `${firstResult.wpm} WPM` : "—"}
-                    </span>
-                  </div>
-                  <div className="flex justify-between py-2.5">
-                    <span>Fillers</span>
-                    <span className="font-mono-meta">
-                      {summarizeFillers(firstResult.filler_counts).total}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div data-anim="card" className="rail-card">
-                <div
-                  className="font-mono-meta mb-2 text-[13px]"
-                  style={{ color: "var(--muted)" }}
-                >
-                  KEYTERMS REVEALED ({matchedKeyterms.filter((k) => k.hit).length} /{" "}
-                  {matchedKeyterms.length})
                 </div>
                 <KeytermChecklist
-                  items={matchedKeyterms}
-                  questionId={`${currentQuestion.id}-coach`}
-                  unhitLabel="missed"
+                  items={repeatKeyterms}
+                  questionId={`${currentQuestion.id}-repeat`}
+                  unhitLabel="Concept to include"
                 />
               </div>
             </>
           )}
 
-          {phase === "SCORECARD" && (
+          {/* Coaching Inspector: Compact Coach Signal + Concept Coverage */}
+          {phase === "COACHING" && firstResult && (
             <>
-              <div data-anim="card" className="rail-card">
-                <div className="font-mono-meta text-[13px]" style={{ color: "var(--muted)" }}>
-                  TECHNICAL ACCURACY
-                </div>
-                <div className="font-display mt-1.5 text-[44px] leading-[1.08]">
-                  <span data-count-to={accuracyVal.toFixed(1)} data-decimals="1">
-                    {accuracyVal.toFixed(1)}
-                  </span>{" "}
-                  <span className="text-[20px]" style={{ color: "var(--muted)" }}>
-                    / 10
+              <VoiceSignal
+                phase={activeAudio.role !== "idle" ? "COACHING" : "IDLE"}
+                bins={bins}
+                height={64}
+                compact
+              />
+              <div className="border-t pt-5" style={{ borderColor: "var(--border)" }}>
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="tech-label">CONCEPT COVERAGE</span>
+                  <span className="font-mono-meta text-[12px]" style={{ color: "var(--text-secondary)" }}>
+                    {firstCoveredCount} / {firstKeyterms.length}
                   </span>
                 </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div data-anim="card" className="rail-card">
-                  <div className="font-mono-meta text-[13px]" style={{ color: "var(--muted)" }}>
-                    FLUENCY
-                  </div>
-                  <div className="font-display mt-1 text-[28px]">
-                    <span data-count-to={wpmVal} data-decimals="0">
-                      {wpmVal}
-                    </span>{" "}
-                    <span className="font-mono-meta text-[13px]" style={{ color: "var(--muted)" }}>
-                      WPM
-                    </span>
-                  </div>
-                </div>
-                <div data-anim="card" className="rail-card">
-                  <div className="font-mono-meta text-[13px]" style={{ color: "var(--muted)" }}>
-                    FILLERS
-                  </div>
-                  <div className="font-display mt-1 text-[28px]">
-                    <span data-count-to={fillersSummary.total} data-decimals="0">
-                      {fillersSummary.total}
-                    </span>
-                  </div>
-                  {fillersSummary.detail && (
-                    <div
-                      className="font-mono-meta mt-1 text-[12px]"
-                      style={{ color: "var(--muted)" }}
-                    >
-                      {fillersSummary.detail}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div data-anim="card" className="rail-card">
-                <div className="font-mono-meta text-[13px]" style={{ color: "var(--muted)" }}>
-                  CODE-SWITCH REDUCTION
-                </div>
-                <div className="font-display mt-1 text-[32px]">
-                  {origSwitchPct.toFixed(0)}%{" "}
-                  <span style={{ color: "var(--accent)" }}>→</span>{" "}
-                  <span
-                    data-count-from={origSwitchPct.toFixed(0)}
-                    data-count-to={repSwitchPct.toFixed(0)}
-                    data-decimals="0"
-                  >
-                    {repSwitchPct.toFixed(0)}
-                  </span>
-                  %
-                </div>
+                <KeytermChecklist
+                  items={firstKeyterms}
+                  questionId={`${currentQuestion.id}-coach`}
+                  unhitLabel="Concept to include"
+                />
               </div>
             </>
+          )}
+
+          {/* Scorecard Inspector: Final Concept Coverage */}
+          {phase === "SCORECARD" && (
+            <div>
+              <div className="mb-2 flex items-center justify-between">
+                <span className="tech-label">TAKE 02 / CONCEPT COVERAGE</span>
+                <span className="font-mono-meta text-[12px]" style={{ color: "var(--success)" }}>
+                  {repeatCoveredCount} / {repeatKeyterms.length}
+                </span>
+              </div>
+              <KeytermChecklist
+                items={repeatKeyterms}
+                questionId={`${currentQuestion.id}-score`}
+                unhitLabel="Needs detail"
+              />
+            </div>
           )}
         </aside>
       </main>
 
-      {/* ======================================================= FIXED BOTTOM TRANSPORT DOCK */}
-      <footer className="desk-dock">
-        <div ref={dockProgressRef} className="dock-progress" aria-hidden="true" />
-        <div className="font-mono-meta text-[13px]" style={{ color: "var(--muted)" }}>
-          {phase} · {activeTrackLabel} · {comfortLanguage} ·{" "}
-          {micMode === "vad" ? "Hands-Free VAD" : "Hold-to-Speak"}
-        </div>
+      {/* ======================================================= ZONE D: TRANSPORT BAR */}
+      {phase !== "IDLE" && (
+        <footer className="field-transport">
+          <div ref={transportProgressRef} className="transport-progress" aria-hidden="true" />
 
-        <div className="flex flex-wrap items-center justify-center gap-2.5">
-          {phase === "IDLE" && (
-            <button
-              type="button"
-              className="vaak-btn vaak-btn--primary vaak-btn--lg"
-              onClick={startVoiceInterview}
-            >
-              Start voice session
-            </button>
-          )}
+          <div className="flex items-center gap-3 font-mono-meta text-[12px]" style={{ color: "var(--text-muted)" }}>
+            <span>
+              {activeTrackLabel} · {comfortLanguage}
+            </span>
+          </div>
 
-          {phase === "ASKING" && (
-            <button
-              type="button"
-              className="vaak-btn vaak-btn--primary vaak-btn--lg"
-              onClick={handleBargeIn}
-            >
-              Barge in and answer
-            </button>
-          )}
-
-          {phase === "BUFFER_3S" && (
-            <button
-              type="button"
-              className="vaak-btn vaak-btn--primary vaak-btn--lg"
-              onClick={() => beginListening(false)}
-            >
-              Skip buffer and speak
-            </button>
-          )}
-
-          {(phase === "LISTENING" || phase === "REPEAT_LISTEN") &&
-            (micMode === "hold" && !micUnavailable ? (
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            {phase === "ASKING" && (
               <button
-                ref={holdBtnRef}
                 type="button"
-                className="vaak-btn vaak-btn--primary vaak-btn--lg"
-                onPointerDown={handleHoldStart}
-                onPointerUp={handleHoldEnd}
-                onPointerLeave={handleHoldEnd}
+                className="btn-inst btn-inst--primary"
+                onClick={handleBargeIn}
               >
-                {isHolding ? "Release to submit" : "Hold to speak"}
+                Barge in <kbd className="keycap !hidden sm:!inline-flex !bg-black/20 !text-[#111110] !border-black/25">Space</kbd>
+              </button>
+            )}
+
+            {phase === "BUFFER_3S" && (
+              <button
+                type="button"
+                className="btn-inst btn-inst--primary"
+                onClick={() => beginListening(false)}
+              >
+                Start now <kbd className="keycap !hidden sm:!inline-flex !bg-black/20 !text-[#111110] !border-black/25">Space</kbd>
+              </button>
+            )}
+
+            {(phase === "LISTENING" || phase === "REPEAT_LISTEN") &&
+              (micMode === "hold" && !micUnavailable ? (
+                <button
+                  type="button"
+                  className={isHolding ? "btn-inst btn-inst--record" : "btn-inst btn-inst--primary"}
+                  onPointerDown={handleHoldStart}
+                  onPointerUp={handleHoldEnd}
+                  onPointerLeave={handleHoldEnd}
+                >
+                  {isHolding ? "Release to finish" : "Hold to speak"}{" "}
+                  <kbd className="keycap !hidden sm:!inline-flex !bg-black/20 !text-[#111110] !border-black/25">Space</kbd>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn-inst btn-inst--record"
+                  onClick={() => submitCapturedAnswer(phase === "REPEAT_LISTEN")}
+                >
+                  Finish answer <kbd className="keycap !hidden sm:!inline-flex !bg-black/20 !text-[#111110] !border-black/25">Space</kbd>
+                </button>
+              ))}
+
+            {phase === "THINKING" && (
+              <button type="button" className="btn-inst btn-inst--secondary" disabled>
+                Processing…
+              </button>
+            )}
+
+            {phase === "COACHING" && (
+              <button
+                type="button"
+                className="btn-inst btn-inst--primary"
+                onClick={handleBargeIn}
+              >
+                Repeat in English <kbd className="keycap !hidden sm:!inline-flex !bg-black/20 !text-[#111110] !border-black/25">Space</kbd>
+              </button>
+            )}
+
+            {phase === "SCORECARD" && (
+              <button
+                type="button"
+                className="btn-inst btn-inst--primary"
+                onClick={nextQuestion}
+              >
+                Continue to question {String(((questionIndex + 1) % activeQuestions.length) + 1).padStart(2, "0")}
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center justify-start gap-2 md:justify-end">
+            {phase === "COACHING" ? (
+              <button
+                type="button"
+                className="btn-inst btn-inst--secondary !min-h-[36px] !px-3 !text-[13px]"
+                onClick={() => beginListening(false)}
+              >
+                Try again
               </button>
             ) : (
               <button
                 type="button"
-                className="vaak-btn vaak-btn--primary vaak-btn--lg"
-                onClick={() => submitCapturedAnswer(phase === "REPEAT_LISTEN")}
+                className="btn-inst btn-inst--secondary !min-h-[36px] !px-3 !text-[13px]"
+                onClick={resetToSetup}
               >
-                {phase === "REPEAT_LISTEN"
-                  ? "Submit English repeat"
-                  : "Submit answer for coaching"}
+                Setup
               </button>
-            ))}
+            )}
+          </div>
+        </footer>
+      )}
 
-          {phase === "THINKING" && (
-            <button type="button" className="vaak-btn vaak-btn--primary vaak-btn--lg" disabled>
-              Evaluating answer…
-            </button>
-          )}
-
-          {phase === "COACHING" && (
-            <button
-              type="button"
-              className="vaak-btn vaak-btn--primary vaak-btn--lg"
-              onClick={handleBargeIn}
-            >
-              Record English repeat
-            </button>
-          )}
-
-          {phase === "SCORECARD" && (
-            <button
-              type="button"
-              className="vaak-btn vaak-btn--primary vaak-btn--lg"
-              onClick={nextQuestion}
-            >
-              Start next question
-            </button>
-          )}
-        </div>
-
-        <div className="flex items-center justify-start gap-2 md:justify-end">
-          {phase === "IDLE" ? (
-            <button
-              type="button"
-              className="vaak-btn vaak-btn--secondary !min-h-[38px] !px-3.5 !text-[13px]"
-              onClick={nextQuestion}
-            >
-              Switch question
-            </button>
-          ) : phase === "COACHING" ? (
-            <button
-              type="button"
-              className="vaak-btn vaak-btn--secondary !min-h-[38px] !px-3.5 !text-[13px]"
-              onClick={() => beginListening(false)}
-            >
-              Re-record mixed
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="vaak-btn vaak-btn--secondary !min-h-[38px] !px-3.5 !text-[13px]"
-              onClick={resetToSetup}
-            >
-              Back to setup
-            </button>
-          )}
-        </div>
-      </footer>
-
-      <ByokModal
-        open={byokOpen}
-        currentKey={sarvamKey}
-        onSave={(key) => {
-          setSarvamKey(key);
-          setByokOpen(false);
-        }}
-        onClose={() => setByokOpen(false)}
-      />
+      <ShortcutModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </div>
   );
 }

@@ -37,6 +37,16 @@ class Result(BaseModel):
     follow_up: str | None
     spoken_reply: str
     audio_base64: str | None
+    reframe_audio_base64: str | None = None
+
+
+class TtsRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=400)
+
+
+class TtsResponse(BaseModel):
+    mode_used: Literal["local", "cloud"]
+    audio_base64: str | None
 
 
 class GenerateQuestionsRequest(BaseModel):

@@ -10,7 +10,14 @@ from starlette.datastructures import UploadFile
 
 from providers import router
 from providers.local_fallback import SAMPLES
-from schemas import Answer, GenerateQuestionsRequest, GenerateQuestionsResponse, Result
+from schemas import (
+    Answer,
+    GenerateQuestionsRequest,
+    GenerateQuestionsResponse,
+    Result,
+    TtsRequest,
+    TtsResponse,
+)
 
 app = FastAPI(title="Voice-First Interview Trainer")
 TRACKS_DIR = Path(__file__).parent / "tracks"
@@ -104,6 +111,16 @@ async def repeat(
     if answer.sample_id is not None:
         raise HTTPException(status_code=422, detail="Submit the English repeat transcript.")
     return await evaluate(answer, get_question(answer), x_sarvam_key, wav, repeat=True)
+
+
+@app.post("/api/tts", response_model=TtsResponse)
+async def tts(
+    payload: TtsRequest,
+    x_sarvam_key: Annotated[str | None, Header()] = None,
+) -> TtsResponse:
+    if not payload.text.strip():
+        raise HTTPException(status_code=422, detail="Provide text to synthesize.")
+    return await router.synthesize_phrase(payload.text, request_key=x_sarvam_key)
 
 
 async def evaluate(

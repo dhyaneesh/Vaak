@@ -2,36 +2,40 @@ import { useRef } from "react";
 import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
 import type { ModeUsed, SessionPhase } from "../types";
+import { phaseToLed, StatusLED } from "./StatusLED";
 
 interface TopBarProps {
   phase: SessionPhase;
   modeUsed: ModeUsed;
-  hasByok: boolean;
-  onOpenByok: () => void;
+  soundEnabled: boolean;
+  onToggleSound: () => void;
+  onOpenShortcuts: () => void;
   onReset: () => void;
 }
 
-const PHASE_LABEL: Record<SessionPhase, string> = {
-  IDLE: "Setup",
-  ASKING: "Prompting",
-  BUFFER_3S: "3s Buffer",
-  LISTENING: "Listening",
-  THINKING: "Evaluating",
-  COACHING: "Reframe",
-  REPEAT_LISTEN: "English Repeat",
-  SCORECARD: "Scorecard",
+const SECTION_LABEL: Record<SessionPhase, string> = {
+  IDLE: "setup",
+  ASKING: "practice",
+  BUFFER_3S: "practice",
+  LISTENING: "practice",
+  THINKING: "practice",
+  COACHING: "review",
+  REPEAT_LISTEN: "repeat",
+  SCORECARD: "compare",
 };
 
 export function TopBar({
   phase,
   modeUsed,
-  hasByok,
-  onOpenByok,
+  soundEnabled,
+  onToggleSound,
+  onOpenShortcuts,
   onReset,
 }: TopBarProps) {
   const isCloud = modeUsed === "cloud";
   const badgeRef = useRef<HTMLSpanElement>(null);
   const mountedRef = useRef(false);
+  const led = phaseToLed(phase);
 
   useGSAP(
     () => {
@@ -43,74 +47,90 @@ export function TopBar({
       if (reduced || !badgeRef.current) return;
       gsap
         .timeline()
-        .to(badgeRef.current, { scale: 1.07, duration: 0.14, ease: "power2.out" })
+        .to(badgeRef.current, { scale: 1.05, duration: 0.12, ease: "power2.out" })
         .to(badgeRef.current, {
           scale: 1,
-          duration: 0.24,
-          ease: "back.out(2)",
+          duration: 0.18,
+          ease: "power2.out",
           clearProps: "transform",
         });
     },
-    { dependencies: [modeUsed, hasByok] }
+    { dependencies: [modeUsed] }
   );
 
   return (
-    <header
-      className="flex h-[62px] items-center justify-between gap-3 border-b px-5 md:px-7"
-      style={{ borderColor: "var(--line)", background: "var(--bg)" }}
-    >
-      <div className="flex items-center gap-4">
+    <header className="field-header">
+      <div className="flex items-center gap-3.5">
         <button
           type="button"
           onClick={onReset}
-          className="flex items-center gap-2.5 bg-transparent border-0 p-0 cursor-pointer text-left"
-          aria-label="Vaak home"
+          className="flex cursor-pointer items-baseline border-0 bg-transparent p-0 text-left"
+          aria-label="vaak home"
         >
-          <span
-            className="grid h-6 w-6 place-items-center rounded-[6px] font-mono-meta text-[13px] font-medium"
-            style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
-          >
-            V
+          <span className="font-display text-[20px] font-medium tracking-[-0.04em] text-[#eeece7]">
+            vaak
           </span>
-          <span className="font-display text-[20px] font-medium text-[#f2f2f2]">
-            Vaak
+          <span className="font-display text-[20px] font-medium" style={{ color: "var(--accent)" }}>
+            .
           </span>
         </button>
 
         <span
-          className="hidden sm:inline-flex items-center gap-2 font-mono-meta text-[13px]"
-          style={{ color: "var(--muted)" }}
+          className="hidden sm:inline-flex items-center gap-2 font-mono-meta text-[12px]"
+          style={{ color: "var(--text-muted)" }}
         >
           <span>/</span>
-          <span>{PHASE_LABEL[phase]}</span>
+          <span>{SECTION_LABEL[phase]}</span>
         </span>
+
+        {phase !== "IDLE" && (
+          <span
+            className="hidden md:inline-flex border-l pl-3.5"
+            style={{ borderColor: "var(--border)" }}
+          >
+            <StatusLED kind={led.kind} label={led.label} />
+          </span>
+        )}
       </div>
 
-      <div className="flex items-center gap-2.5">
+      <div className="flex shrink-0 items-center gap-2">
         <span
           ref={badgeRef}
-          className="inline-flex h-9 items-center gap-2 rounded-[6px] border px-3 font-mono-meta text-[13px]"
+          className="inline-flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-[4px] border px-2.5 font-mono-meta text-[11px] tracking-[0.04em]"
           style={{
-            borderColor: isCloud ? "var(--ok-line)" : "var(--line)",
-            background: isCloud ? "var(--ok-bg)" : "var(--surface)",
-            color: isCloud ? "var(--ok-ink)" : "var(--ink)",
+            borderColor: isCloud ? "rgba(145, 190, 162, 0.4)" : "var(--border)",
+            background: isCloud ? "rgba(145, 190, 162, 0.08)" : "var(--panel)",
+            color: isCloud ? "var(--success)" : "var(--text-secondary)",
           }}
           data-testid="mode-badge"
         >
           <span
-            className="h-2 w-2 rounded-full"
-            style={{ background: isCloud ? "#9bd6b1" : "var(--accent)" }}
+            aria-hidden="true"
+            className="h-1.5 w-1.5 shrink-0 rounded-full"
+            style={{ background: isCloud ? "var(--success)" : "var(--accent)" }}
           />
           <span>{isCloud ? "Cloud: Sarvam" : "Local Zero-Key"}</span>
         </span>
 
         <button
           type="button"
-          onClick={onOpenByok}
-          className="vaak-btn vaak-btn--secondary !min-h-[36px] !px-3 !text-[13px]"
-          aria-label="Configure optional Sarvam API key"
+          onClick={onToggleSound}
+          aria-pressed={soundEnabled}
+          aria-label={soundEnabled ? "Mute instrument audio cues" : "Enable instrument audio cues"}
+          title={soundEnabled ? "Audio cues on" : "Audio cues muted"}
+          className="btn-inst btn-inst--ghost !hidden sm:!inline-flex !min-h-[32px] !px-2 font-mono-meta !text-[11px]"
         >
-          {hasByok ? "Key set" : "API key"}
+          {soundEnabled ? "SFX ON" : "SFX OFF"}
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenShortcuts}
+          aria-label="Keyboard shortcuts"
+          title="Keyboard shortcuts (?)"
+          className="btn-inst btn-inst--ghost !hidden sm:!inline-flex !min-h-[32px] !px-2 font-mono-meta !text-[12px]"
+        >
+          ?
         </button>
       </div>
     </header>

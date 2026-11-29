@@ -40,6 +40,16 @@ def test_turn():
     assert len(result["spoken_reply"].split()) <= 40
     assert result["reframe"]
     assert result["audio_base64"] is None
+    assert result["reframe_audio_base64"] is None
+
+
+def test_tts_endpoint_local_and_validation():
+    ok_res = client.post("/api/tts", json={"text": "logarithmic"})
+    assert ok_res.status_code == 200
+    assert ok_res.json() == {"mode_used": "local", "audio_base64": None}
+
+    bad_res = client.post("/api/tts", json={"text": "   "})
+    assert bad_res.status_code == 422
 
 
 @pytest.mark.parametrize(("confidence", "transcript"), [(0.64, "Hash function and buckets"), (0.9, "hash map")])

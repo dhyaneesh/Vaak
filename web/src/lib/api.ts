@@ -19,10 +19,10 @@ export class ApiError extends Error {
   }
 }
 
-function buildHeaders(sarvamKey: string, isJson: boolean): Record<string, string> {
+function buildHeaders(sarvamKey: string | undefined, isJson: boolean): Record<string, string> {
   const headers: Record<string, string> = {};
   if (isJson) headers["Content-Type"] = "application/json";
-  const trimmed = sarvamKey.trim();
+  const trimmed = (sarvamKey ?? "").trim();
   if (trimmed) headers["X-Sarvam-Key"] = trimmed;
   return headers;
 }
@@ -42,7 +42,7 @@ async function parseResponse<T>(res: Response): Promise<T> {
   return (await res.json()) as T;
 }
 
-export async function fetchHealth(sarvamKey: string): Promise<HealthResponse> {
+export async function fetchHealth(sarvamKey = ""): Promise<HealthResponse> {
   const res = await fetch("/api/health", {
     headers: buildHeaders(sarvamKey, false),
   });
@@ -61,7 +61,7 @@ export async function fetchCompanies(): Promise<CompanyPack[]> {
 
 export async function generateQuestions(
   payload: GenerateQuestionsRequest,
-  sarvamKey: string
+  sarvamKey = ""
 ): Promise<GenerateQuestionsResponse> {
   const res = await fetch("/api/questions/generate", {
     method: "POST",
@@ -76,7 +76,7 @@ export interface SubmitAnswerArgs {
   track: TrackId;
   questionId: string;
   comfortLanguage: ComfortLanguage;
-  sarvamKey: string;
+  sarvamKey?: string;
   transcript?: string;
   confidence?: number | null;
   durationSeconds?: number | null;
@@ -145,4 +145,26 @@ export async function submitAnswer(args: SubmitAnswerArgs): Promise<TurnResult> 
     body: JSON.stringify(payload),
   });
   return parseResponse<TurnResult>(res);
+}
+
+const phraseAudioCache = new Map<string, string | null>();
+
+export async function fetchPhraseAudio(text: string): Promise<string | null> {
+  const key = text.trim();
+  if (!key) return null;
+  if (phraseAudioCache.has(key)) {
+    return phraseAudioCache.get(key) ?? null;
+  }
+  try {
+    const res = await fetch("/api/tts", {
+      method: "POST",
+      headers: buildHeaders("", true),
+      body: JSON.stringify({ text: key.slice(0, 400) }),
+    });
+    const data = await parseResponse<{ mode_used: string; audio_base64: string | null }>(res);
+    phraseAudioCache.set(key, data.audio_base64 ?? null);
+    return data.audio_base64 ?? null;
+  } catch {
+    return null;
+  }
 }

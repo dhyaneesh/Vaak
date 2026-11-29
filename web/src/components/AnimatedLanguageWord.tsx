@@ -66,7 +66,7 @@ export function AnimatedLanguageWord({ language, onCycle }: AnimatedLanguageWord
       type="button"
       onClick={onCycle}
       title="Click to cycle comfort language"
-      className="relative inline-block cursor-pointer border-0 bg-transparent p-0 pb-[3px] align-baseline font-inherit text-inherit transition-colors hover:text-[#d5c3b4]"
+      className="relative inline-block cursor-pointer border-0 bg-transparent p-0 pb-[3px] align-baseline font-inherit text-inherit transition-colors hover:text-[var(--accent-hover)]"
       style={{ font: "inherit", letterSpacing: "inherit", lineHeight: "inherit" }}
     >
       <span

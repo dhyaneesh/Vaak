@@ -1,39 +1,71 @@
 @import "tailwindcss";
 
+/* ============================================================================
+   VAAK / FIELD SYSTEM — Design Tokens (Warm Graphite + Brushed Brass)
+   ============================================================================ */
 :root {
-  /* Vaak locked palette: lunar-grey-bronze (design-taste-frontend, zero violet) */
-  --bg: #111111;
-  --surface: #1c1c1c;
-  --surface-rail: #161616;
-  --surface-dock: #141414;
-  --ink: #f2f2f2;
-  --muted: #989898;
-  --accent: #a08672;
-  --accent-hover: #b39985;
-  --accent-ink: #111111;
-  --line: rgba(242, 242, 242, 0.11);
-  --line-strong: rgba(242, 242, 242, 0.22);
-  --accent-soft: rgba(160, 134, 114, 0.14);
-  --accent-line: rgba(160, 134, 114, 0.45);
-  --warn-bg: #261e14;
-  --warn-ink: #e9c28a;
-  --warn-line: #5b4527;
-  --ok-bg: #15221a;
-  --ok-ink: #9bd6b1;
-  --ok-line: #2a4c37;
-  --err-bg: #2a1717;
-  --err-ink: #f0a8a8;
-  --err-line: #6b2f2f;
+  color-scheme: dark;
 
-  --font-display: "Familjen Grotesk", system-ui, -apple-system, sans-serif;
-  --font-text: "Familjen Grotesk", system-ui, -apple-system, sans-serif;
+  /* Foundation — Warm Graphite */
+  --canvas: #111110;
+  --panel: #171716;
+  --surface: #1e1d1b;
+  --surface-raised: #272521;
+
+  --border: #34312d;
+  --border-strong: #504a42;
+
+  /* Typography */
+  --text-primary: #eeece7;
+  --text-secondary: #b2aea6;
+  --text-muted: #949088;
+
+  /* Brand — Brushed Brass */
+  --accent: #b9a18a;
+  --accent-hover: #d0b9a2;
+  --accent-surface: #302820;
+  --accent-foreground: #111110;
+
+  /* Functional LED Signals */
+  --success: #91bea2;
+  --warning: #d6b678;
+  --danger: #e48278;
+  --recording: #e48278;
+  --info: #93a9c0;
+
+  /* Typefaces + Indic scripts */
+  --font-sans: "Geist", "Noto Sans Devanagari", "Noto Sans Tamil", "Noto Sans Telugu", system-ui, -apple-system, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --r-sm: 6px;
-  --r-md: 12px;
-  --r-lg: 18px;
-  --r-btn: 8px;
-  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* Geometry (Hardware Precision) */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-panel: 8px;
+  --radius-lg: 12px;
+
+  --header-height: 56px;
+  --transport-height: 76px;
+  --inspector-width: 380px;
+  --control-height: 44px;
+  --gutter-x: 40px;
+
+  /* Motion */
+  --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --duration-fast: 100ms;
+  --duration-normal: 180ms;
+  --duration-slow: 240ms;
+}
+
+@media (max-width: 1023px) {
+  :root {
+    --gutter-x: 24px;
+  }
+}
+
+@media (max-width: 767px) {
+  :root {
+    --gutter-x: 16px;
+  }
 }
 
 *,
@@ -47,23 +79,24 @@ body,
 #root {
   margin: 0;
   min-height: 100svh;
-  background: var(--bg);
-  color: var(--ink);
-  font-family: var(--font-text);
-  font-size: 16px;
-  line-height: 1.5;
+  background: var(--canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   overflow-x: clip;
 }
 
 :focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline-offset: 3px;
 }
 
 .font-display {
-  font-family: var(--font-display);
+  font-family: var(--font-sans);
   letter-spacing: -0.03em;
+  font-weight: 500;
 }
 
 .font-mono-meta {
@@ -71,240 +104,326 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-/* Recording Desk 62/38 Spatial Shell */
-.desk-shell {
+.tech-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+/* ============================================================================
+   FOUR-ZONE INSTRUMENT SHELL (Header · Workspace · Inspector · Transport)
+   ============================================================================ */
+.field-shell {
   min-height: 100svh;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
+  background: var(--canvas);
 }
 
-.desk-body {
+.field-header {
+  height: var(--header-height);
+  padding: 0 var(--gutter-x);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--canvas);
+  border-bottom: 1px solid var(--border);
+  flex: none;
+}
+
+.field-body {
   flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1.58fr) minmax(320px, 1fr);
+  grid-template-columns: minmax(0, 1fr) var(--inspector-width);
 }
 
-@media (max-width: 960px) {
-  .desk-body {
+@media (max-width: 1120px) {
+  .field-body {
+    grid-template-columns: minmax(0, 1fr) 336px;
+  }
+}
+
+@media (max-width: 900px) {
+  .field-body {
     grid-template-columns: 1fr;
   }
 }
 
-.desk-stage {
-  padding: 36px 44px;
+.field-workspace {
+  padding: 36px var(--gutter-x) 40px var(--gutter-x);
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
   gap: 28px;
-  border-right: 1px solid var(--line);
+  border-right: 1px solid var(--border);
+  min-width: 0;
 }
 
-@media (max-width: 960px) {
-  .desk-stage {
-    padding: 24px 20px;
+@media (max-width: 900px) {
+  .field-workspace {
+    padding: 24px var(--gutter-x) 28px var(--gutter-x);
     border-right: 0;
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid var(--border);
   }
 }
 
-.desk-rail {
-  background: var(--surface-rail);
-  padding: 28px;
+.field-inspector {
+  background: var(--panel);
+  padding: 36px var(--gutter-x) 40px var(--gutter-x);
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 24px;
+  min-width: 0;
 }
 
-@media (max-width: 960px) {
-  .desk-rail {
-    padding: 20px;
+@media (max-width: 900px) {
+  .field-inspector {
+    padding: 24px var(--gutter-x) 32px var(--gutter-x);
   }
 }
 
-.desk-dock {
+.field-transport {
   position: relative;
-  flex: none;
-  border-top: 1px solid var(--line);
-  background: var(--surface-dock);
-  padding: 14px 28px calc(14px + env(safe-area-inset-bottom));
+  min-height: var(--transport-height);
+  padding: 14px var(--gutter-x) calc(14px + env(safe-area-inset-bottom));
+  background: var(--panel);
+  border-top: 1px solid var(--border);
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 14px;
+  flex: none;
 }
 
-.dock-progress {
+@media (max-width: 767px) {
+  .field-transport {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .field-transport .btn-inst {
+    width: 100%;
+  }
+}
+
+.transport-progress {
   position: absolute;
   top: -1px;
   left: 0;
   right: 0;
   height: 2px;
-  background: var(--accent);
+  background: var(--recording);
   transform-origin: left center;
   transform: scaleX(0);
   pointer-events: none;
   will-change: transform;
 }
 
-@media (max-width: 760px) {
-  .desk-dock {
-    grid-template-columns: 1fr;
-    padding: 16px 20px calc(16px + env(safe-area-inset-bottom));
-    gap: 12px;
-  }
-  .desk-dock .vaak-btn {
-    width: 100%;
-  }
-}
-
-.stat-list > * + * {
-  border-top: 1px solid var(--line);
-}
-
-/* Strict Button Pair (44px+ tap targets, step & press micro-animation) */
-.vaak-btn {
+/* ============================================================================
+   PRIMITIVES — Hardware Controls, Dividers, Keycaps, Status LEDs
+   ============================================================================ */
+.btn-inst {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 44px;
-  padding: 0 20px;
-  border-radius: var(--r-btn);
-  font-size: 15px;
+  min-height: var(--control-height);
+  padding: 0 18px;
+  border-radius: var(--radius-md);
+  font-size: 14px;
   font-weight: 500;
   cursor: pointer;
   border: 1px solid transparent;
-  transition: background-color 140ms var(--ease), border-color 140ms var(--ease),
-    transform 90ms var(--ease), color 140ms var(--ease);
+  white-space: nowrap;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard),
+    transform 80ms var(--ease-standard);
 }
 
-.vaak-btn:disabled {
-  opacity: 0.45;
+.btn-inst:disabled {
+  opacity: 0.42;
   cursor: not-allowed;
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .vaak-btn:not(:disabled):hover {
-    transform: translateY(-1px);
-  }
+.btn-inst:not(:disabled):active {
+  transform: scale(0.985);
 }
 
-.vaak-btn:not(:disabled):active {
-  transform: translateY(1px) scale(0.985);
-}
-
-.vaak-btn--primary {
+.btn-inst--primary {
   background: var(--accent);
-  color: var(--accent-ink);
+  color: var(--accent-foreground);
 }
 
-.vaak-btn--primary:not(:disabled):hover {
+.btn-inst--primary:not(:disabled):hover {
   background: var(--accent-hover);
 }
 
-.vaak-btn--secondary {
+.btn-inst--record {
+  background: var(--recording);
+  color: var(--canvas);
+}
+
+.btn-inst--record:not(:disabled):hover {
+  background: #ed968d;
+}
+
+.btn-inst--secondary {
   background: transparent;
-  color: var(--ink);
-  border-color: var(--line-strong);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
 }
 
-.vaak-btn--secondary:not(:disabled):hover {
+.btn-inst--secondary:not(:disabled):hover {
   background: var(--surface);
-  border-color: rgba(242, 242, 242, 0.38);
+  border-color: var(--text-muted);
 }
 
-.vaak-btn--lg {
-  min-height: 50px;
-  padding: 0 26px;
-  font-size: 16px;
+.btn-inst--ghost {
+  background: transparent;
+  color: var(--text-secondary);
+  border-color: transparent;
+  min-height: 36px;
+  padding: 0 10px;
 }
 
-/* Segmented choice buttons */
-.seg-choice {
-  min-height: 44px;
-  padding: 0 15px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--line-strong);
-  background: var(--bg);
-  color: var(--muted);
-  font-size: 14px;
+.btn-inst--ghost:not(:disabled):hover {
+  background: var(--surface);
+  color: var(--text-primary);
+}
+
+/* Segmented instrument bar */
+.seg-bar {
+  display: grid;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--canvas);
+  padding: 3px;
+  gap: 3px;
+}
+
+.seg-item {
+  min-height: 38px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 120ms var(--ease), color 120ms var(--ease),
-    border-color 120ms var(--ease);
+  transition: background-color 150ms var(--ease-standard),
+    color 150ms var(--ease-standard);
 }
 
-.seg-choice:hover {
-  color: var(--ink);
-  border-color: rgba(242, 242, 242, 0.36);
+.seg-item:hover {
+  color: var(--text-primary);
 }
 
-.seg-choice[aria-pressed="true"] {
-  background: var(--ink);
-  color: var(--bg);
-  border-color: var(--ink);
+.seg-item[aria-pressed="true"] {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 
-/* Surface Cards (max 2 boxes deep, 1px hairline) */
-.rail-card {
+/* Thin hardware dividers (replaces heavy card-in-card nesting) */
+.rule-list > * + * {
+  border-top: 1px solid var(--border);
+}
+
+.panel-inset {
   background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  padding: 16px;
 }
 
-.rail-card--accent {
-  border-color: var(--accent-line);
+.keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
 }
 
-.notice-box {
-  padding: 13px 16px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--warn-line);
-  background: var(--warn-bg);
-  color: var(--warn-ink);
+/* Feedback notices */
+.field-notice {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-primary);
   font-size: 14px;
-  line-height: 1.48;
+  line-height: 1.5;
 }
 
-.notice-box--ok {
-  border-color: var(--ok-line);
-  background: var(--ok-bg);
-  color: var(--ok-ink);
+.field-notice--warn {
+  border-color: rgba(214, 182, 120, 0.45);
+  background: rgba(214, 182, 120, 0.08);
+  color: var(--warning);
 }
 
-.notice-box--error {
-  border-color: var(--err-line);
-  background: var(--err-bg);
-  color: var(--err-ink);
+.field-notice--ok {
+  border-color: rgba(145, 190, 162, 0.42);
+  background: rgba(145, 190, 162, 0.08);
+  color: var(--success);
 }
 
-/* GPU-composited Waveform Bars (scaleY only) */
-.wave-bar {
-  flex: 1;
-  min-width: 3px;
-  height: 42px;
-  border-radius: 2px;
-  background: rgba(242, 242, 242, 0.18);
-  transform: scaleY(0.14);
+.field-notice--danger {
+  border-color: rgba(228, 130, 120, 0.45);
+  background: rgba(228, 130, 120, 0.09);
+  color: var(--danger);
+}
+
+/* Vaak Signal — 56-bar segmented voice module (GPU scaleY only) */
+.signal-bar {
+  flex: none;
+  width: 3px;
+  height: 100%;
+  border-radius: 1.5px;
+  background: var(--border-strong);
+  transform: scaleY(0.05);
   transform-origin: 50% 50%;
   will-change: transform;
 }
 
-.wave-bar--active {
+.signal-bar--compact {
+  width: 2px;
+}
+
+@media (max-width: 640px) {
+  .signal-bar {
+    width: 2px;
+  }
+}
+
+.signal-bar--brass {
   background: var(--accent);
 }
 
-.wave-bar--warn {
-  background: var(--warn-ink);
+.signal-bar--rec {
+  background: var(--recording);
 }
 
-/* Code-switched bronze underline (scaleX only) */
+.signal-bar--warn {
+  background: var(--warning);
+}
+
+/* Code-switched brass underline (GPU scaleX only) */
 .cs-token {
   position: relative;
   display: inline-block;
-  color: var(--ink);
+  color: var(--text-primary);
   padding-bottom: 2px;
 }
 
@@ -317,4 +436,13 @@ body,
   background: var(--accent);
   transform-origin: left center;
   will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

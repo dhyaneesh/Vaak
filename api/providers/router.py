@@ -5,7 +5,13 @@ import os
 import httpx
 
 from providers import local_fallback, sarvam
-from schemas import Answer, GenerateQuestionsRequest, GenerateQuestionsResponse, Result
+from schemas import (
+    Answer,
+    GenerateQuestionsRequest,
+    GenerateQuestionsResponse,
+    Result,
+    TtsResponse,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +46,21 @@ async def evaluate(
                     result.reframe = coaching.reframe
                     result.follow_up = coaching.follow_up
                     result.spoken_reply = " ".join(coaching.spoken_reply.split()[:40])
-                result.audio_base64 = await sarvam.synthesize(http, result.spoken_reply)
+
+                if result.action == "evaluate" and not repeat and result.reframe:
+                    async def safe_reframe_tts(text: str) -> str | None:
+                        try:
+                            return await sarvam.synthesize(http, text)
+                        except (httpx.HTTPStatusError, httpx.RequestError, TimeoutError, ValueError) as err:
+                            logger.warning("Sarvam reframe TTS failed (%s).", type(err).__name__)
+                            return None
+
+                    result.audio_base64, result.reframe_audio_base64 = await asyncio.gather(
+                        sarvam.synthesize(http, result.spoken_reply),
+                        safe_reframe_tts(result.reframe),
+                    )
+                else:
+                    result.audio_base64 = await sarvam.synthesize(http, result.spoken_reply)
                 result.mode_used = "cloud"
                 return result
         except httpx.HTTPStatusError as error:
@@ -50,8 +70,33 @@ async def evaluate(
             logger.warning("Sarvam request failed (%s). Using local mode.", type(error).__name__)
 
     result = local_fallback.evaluate(answer, question, repeat)
-    result.audio_base64 = await local_fallback.synthesize(result.spoken_reply)
+    if result.action == "evaluate" and not repeat and result.reframe:
+        result.audio_base64, result.reframe_audio_base64 = await asyncio.gather(
+            local_fallback.synthesize(result.spoken_reply),
+            local_fallback.synthesize(result.reframe),
+        )
+    else:
+        result.audio_base64 = await local_fallback.synthesize(result.spoken_reply)
     return result
+
+
+async def synthesize_phrase(
+    text: str, *, request_key: str | None = None,
+) -> TtsResponse:
+    cleaned = text.strip()
+    key = sarvam_key(request_key)
+    if key:
+        try:
+            async with asyncio.timeout(8), sarvam.client(key) as http:
+                audio = await sarvam.synthesize(http, cleaned)
+                return TtsResponse(mode_used="cloud", audio_base64=audio)
+        except httpx.HTTPStatusError as error:
+            logger.warning("Sarvam %s returned HTTP %d. Using local TTS.",
+                           error.request.url.path, error.response.status_code)
+        except (httpx.RequestError, TimeoutError, ValueError, KeyError, IndexError, TypeError) as error:
+            logger.warning("Sarvam phrase TTS failed (%s). Using local TTS.", type(error).__name__)
+    audio = await local_fallback.synthesize(cleaned)
+    return TtsResponse(mode_used="local", audio_base64=audio)
 
 
 async def generate_questions(
@@ -68,7 +113,7 @@ async def generate_questions(
     key = sarvam_key(request_key)
     if key and has_custom_text:
         try:
-            async with asyncio.timeout(14), sarvam.client(key) as http:
+            async with asyncio.timeout(20), sarvam.client(key) as http:
                 batch = await sarvam.generate_questions(http, req)
                 if req.company.strip() and req.role.strip():
                     label = f"{req.company.strip()} · {req.role.strip()}"

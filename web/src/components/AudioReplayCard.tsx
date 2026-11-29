@@ -65,53 +65,55 @@ export function AudioReplayCard({
 
   return (
     <div
-      className={`rail-card flex h-full flex-col justify-between gap-4 ${
-        accent ? "rail-card--accent" : ""
-      }`}
+      className="flex h-full flex-col justify-between gap-4 rounded-[8px] border p-4"
+      style={{
+        background: "var(--surface)",
+        borderColor: accent ? "var(--accent)" : "var(--border)",
+      }}
     >
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-2.5">
         <div className="flex items-center justify-between gap-2">
           <span
-            className="font-mono-meta text-[13px]"
-            style={{ color: accent ? "var(--accent)" : "var(--muted)" }}
+            className="tech-label"
+            style={{ color: accent ? "var(--accent)" : "var(--text-muted)" }}
           >
             {label}
           </span>
-          <span className="font-mono-meta text-[13px]" style={{ color: "var(--muted)" }}>
-            {audioUrl ? `${formatClock(current)} / ${formatClock(duration)}` : "Text only"}
+          <span className="font-mono-meta text-[11px]" style={{ color: "var(--text-muted)" }}>
+            {audioUrl ? `${formatClock(current)} / ${formatClock(duration)}` : "TEXT ONLY"}
           </span>
         </div>
 
         <p
-          className="m-0 text-[15px] leading-[1.55]"
-          style={{ color: accent ? "var(--ink)" : "var(--muted)" }}
+          className="m-0 text-[15px] leading-[1.6]"
+          style={{ color: accent ? "var(--text-primary)" : "var(--text-secondary)" }}
         >
           “{transcript || "No transcript captured."}”
         </p>
       </div>
 
-      {audioUrl ? (
+      {audioUrl && (
         <div
-          className="flex items-center gap-3 rounded-[10px] border px-3 py-2.5"
-          style={{ borderColor: "var(--line)", background: "var(--bg)" }}
+          className="flex items-center gap-3 rounded-[6px] border px-3 py-2"
+          style={{ borderColor: "var(--border)", background: "var(--canvas)" }}
         >
           <button
             type="button"
             onClick={handleToggle}
             aria-pressed={playing}
             aria-label={playing ? `Pause ${label}` : `Play ${label}`}
-            className="grid h-11 w-11 flex-none cursor-pointer place-items-center rounded-full border text-[14px]"
+            className="grid h-9 w-9 flex-none cursor-pointer place-items-center rounded-[4px] border text-[12px]"
             style={{
-              borderColor: playing ? "var(--accent)" : "var(--line-strong)",
+              borderColor: playing ? "var(--accent)" : "var(--border-strong)",
               background: playing ? "var(--accent)" : "var(--surface)",
-              color: playing ? "var(--accent-ink)" : "var(--ink)",
+              color: playing ? "var(--accent-foreground)" : "var(--text-primary)",
             }}
           >
             {playing ? "❚❚" : "▶"}
           </button>
           <div
-            className="h-1.5 flex-1 overflow-hidden rounded-full"
-            style={{ background: "var(--line-strong)" }}
+            className="h-[3px] flex-1 overflow-hidden rounded-full"
+            style={{ background: "var(--border-strong)" }}
           >
             <div
               ref={fillRef}
@@ -134,13 +136,6 @@ export function AudioReplayCard({
               if (fillRef.current) gsap.set(fillRef.current, { scaleX: 1 });
             }}
           />
-        </div>
-      ) : (
-        <div
-          className="rounded-[8px] border px-3 py-2 font-mono-meta text-[13px]"
-          style={{ borderColor: "var(--line)", color: "var(--muted)" }}
-        >
-          Recorded via text fallback — use mic for audio replay.
         </div>
       )}
     </div>

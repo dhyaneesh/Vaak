@@ -64,12 +64,14 @@ def test_cloud_wav_contract_and_request_key(mock_sarvam):
                 "follow_up": "What is the load factor?",
                 "spoken_reply": "word " * 50,
             })}}]})
-        assert body == {
-            "model": "bulbul:v4-flash", "speaker": "simran_en_customer",
-            "language_code": "en-IN", "text": " ".join(["word"] * 40),
-            "output_audio_codec": "mp3",
-        }
-        return httpx.Response(200, json={"audios": ["SUQz"]})
+        assert body["model"] == "bulbul:v4-flash"
+        assert body["speaker"] == "simran_en_customer"
+        assert body["language_code"] == "en-IN"
+        assert body["output_audio_codec"] == "mp3"
+        if body["text"] == " ".join(["word"] * 40):
+            return httpx.Response(200, json={"audios": ["SUQz"]})
+        assert body["text"] == "A hash function picks a bucket. Collisions can use chaining."
+        return httpx.Response(200, json={"audios": ["UkVG"]})
 
     mock_sarvam(upstream)
     response = client.post("/api/turn", data=ANSWER, files={"audio": ("answer.wav", make_wav())},
@@ -79,7 +81,28 @@ def test_cloud_wav_contract_and_request_key(mock_sarvam):
     assert result["mode_used"] == "cloud"
     assert result["accuracy"] == 7
     assert result["audio_base64"] == "SUQz"
-    assert paths == ["/speech-to-text", "/v1/chat/completions", "/text-to-speech"]
+    assert result["reframe_audio_base64"] == "UkVG"
+    assert paths == ["/speech-to-text", "/v1/chat/completions", "/text-to-speech", "/text-to-speech"]
+
+
+def test_cloud_phrase_tts_and_fallback(mock_sarvam):
+    def upstream_ok(request):
+        assert request.url.path == "/text-to-speech"
+        body = json.loads(request.content)
+        assert body["model"] == "bulbul:v4-flash"
+        assert body["speaker"] == "simran_en_customer"
+        assert body["text"] == "logarithmic"
+        return httpx.Response(200, json={"audios": ["TE9H"]})
+
+    mock_sarvam(upstream_ok)
+    ok_res = client.post("/api/tts", json={"text": "logarithmic"})
+    assert ok_res.status_code == 200
+    assert ok_res.json() == {"mode_used": "cloud", "audio_base64": "TE9H"}
+
+    mock_sarvam(lambda _req: httpx.Response(503))
+    fb_res = client.post("/api/tts", json={"text": "logarithmic"})
+    assert fb_res.status_code == 200
+    assert fb_res.json() == {"mode_used": "local", "audio_base64": None}
 
 
 @pytest.mark.parametrize("status", [429, 503])

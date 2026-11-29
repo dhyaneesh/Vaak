@@ -135,12 +135,40 @@ export class TranscriptListener {
   }
 }
 
+export interface SpeakOptions {
+  rate?: number;
+  onStart?: () => void;
+  onEnd?: () => void;
+}
+
+export interface SequenceStep {
+  text: string;
+  audioBase64?: string | null;
+  rate?: number;
+  pauseAfterMs?: number;
+  onStart?: () => void;
+  onEnd?: () => void;
+}
+
 export class VoiceSpeaker {
   private currentAudio: HTMLAudioElement | null = null;
   private currentUrl: string | null = null;
+  private pauseTimer: number | null = null;
+  private playToken = 0;
 
   stop(): void {
+    this.playToken += 1;
+    if (this.pauseTimer !== null) {
+      window.clearTimeout(this.pauseTimer);
+      this.pauseTimer = null;
+    }
+    this.stopCurrentElement();
+  }
+
+  private stopCurrentElement(): void {
     if (this.currentAudio) {
+      this.currentAudio.onended = null;
+      this.currentAudio.onerror = null;
       this.currentAudio.pause();
       this.currentAudio.src = "";
       this.currentAudio = null;
@@ -154,8 +182,49 @@ export class VoiceSpeaker {
     }
   }
 
-  async speak(text: string, audioBase64?: string | null): Promise<void> {
+  async speak(
+    text: string,
+    audioBase64?: string | null,
+    options?: SpeakOptions
+  ): Promise<void> {
     this.stop();
+    const token = this.playToken;
+    await this.playOne(token, text, audioBase64, options);
+  }
+
+  async speakSequence(steps: SequenceStep[]): Promise<void> {
+    this.stop();
+    const token = this.playToken;
+
+    for (let i = 0; i < steps.length; i++) {
+      if (this.playToken !== token) return;
+      const step = steps[i];
+      await this.playOne(token, step.text, step.audioBase64, {
+        rate: step.rate,
+        onStart: step.onStart,
+        onEnd: step.onEnd,
+      });
+      if (this.playToken !== token) return;
+      if (step.pauseAfterMs && step.pauseAfterMs > 0 && i < steps.length - 1) {
+        await new Promise<void>((resolve) => {
+          this.pauseTimer = window.setTimeout(() => {
+            this.pauseTimer = null;
+            resolve();
+          }, step.pauseAfterMs);
+        });
+      }
+    }
+  }
+
+  private async playOne(
+    token: number,
+    text: string,
+    audioBase64?: string | null,
+    options?: SpeakOptions
+  ): Promise<void> {
+    if (this.playToken !== token) return;
+    const rate = options?.rate ?? 1.0;
+    options?.onStart?.();
 
     if (audioBase64) {
       try {
@@ -170,24 +239,39 @@ export class VoiceSpeaker {
 
         await new Promise<void>((resolve, reject) => {
           const audio = new Audio(url);
+          const pitched = audio as HTMLAudioElement & {
+            preservesPitch?: boolean;
+            webkitPreservesPitch?: boolean;
+            mozPreservesPitch?: boolean;
+          };
+          pitched.preservesPitch = true;
+          pitched.webkitPreservesPitch = true;
+          pitched.mozPreservesPitch = true;
+          audio.playbackRate = rate;
           this.currentAudio = audio;
           audio.onended = () => resolve();
           audio.onerror = () => reject(new Error("Audio decode failed"));
           audio.play().catch(reject);
         });
+        this.stopCurrentElement();
+        if (this.playToken === token) options?.onEnd?.();
         return;
       } catch {
-        this.stop();
+        this.stopCurrentElement();
+        if (this.playToken !== token) return;
         // Degrade gracefully to browser speechSynthesis
       }
     }
 
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      if (this.playToken === token) options?.onEnd?.();
+      return;
+    }
 
     await new Promise<void>((resolve) => {
       const utter = new SpeechSynthesisUtterance(text);
       utter.lang = "en-IN";
-      utter.rate = 1.02;
+      utter.rate = Math.max(0.65, Math.min(1.2, rate));
       const voices = window.speechSynthesis.getVoices();
       const indian = voices.find((v) => v.lang.toLowerCase().includes("en-in"));
       if (indian) utter.voice = indian;
@@ -195,5 +279,7 @@ export class VoiceSpeaker {
       utter.onerror = () => resolve();
       window.speechSynthesis.speak(utter);
     });
+
+    if (this.playToken === token) options?.onEnd?.();
   }
 }

@@ -8,7 +8,8 @@
 
 export interface AudioFrameStats {
   rms: number;
-  bins: number[]; // 24 normalized values in [0, 1]
+  dbfs: number;
+  bins: number[]; // 56 normalized values in [0, 1] for Vaak Signal
   elapsedSeconds: number;
 }
 
@@ -165,7 +166,7 @@ export class WavRecorder {
     this.source = this.ctx.createMediaStreamSource(this.stream);
     this.analyser = this.ctx.createAnalyser();
     this.analyser.fftSize = 256;
-    this.analyser.smoothingTimeConstant = 0.72;
+    this.analyser.smoothingTimeConstant = 0.78;
     this.source.connect(this.analyser);
 
     // ScriptProcessorNode provides broad PCM WAV capture without external worklet build complexity
@@ -210,21 +211,22 @@ export class WavRecorder {
     let sumSq = 0;
     for (let i = 0; i < timeData.length; i++) sumSq += timeData[i] * timeData[i];
     const rms = Math.sqrt(sumSq / timeData.length);
+    const dbfs = Math.max(-60, Math.min(0, 20 * Math.log10(Math.max(rms, 1e-4))));
 
     const freqData = new Uint8Array(this.analyser.frequencyBinCount);
     this.analyser.getByteFrequencyData(freqData);
-    const binCount = 24;
-    const step = Math.max(1, Math.floor(freqData.length / binCount));
+    const binCount = 56;
+    const usable = Math.min(freqData.length, 96);
     const bins: number[] = [];
     for (let i = 0; i < binCount; i++) {
-      let acc = 0;
-      for (let j = 0; j < step; j++) acc += freqData[i * step + j] || 0;
-      bins.push(Math.min(1, acc / (step * 210)));
+      const idx = Math.min(usable - 1, Math.floor((i / binCount) * usable));
+      const val = (freqData[idx] || 0) / 220;
+      bins.push(Math.min(1, val));
     }
 
     const now = performance.now();
     const elapsedSeconds = (now - this.startedAt) / 1000;
-    this.callbacks.onFrame({ rms, bins, elapsedSeconds });
+    this.callbacks.onFrame({ rms, dbfs, bins, elapsedSeconds });
 
     // VAD transitions & false-start detection
     if (!this.isSpeaking && rms >= SPEECH_START_THRESHOLD) {

@@ -1,4 +1,5 @@
 export type TrackId = "dsa" | "dbms" | "custom";
+export type SourceTab = "dsa" | "dbms" | "company" | "jd";
 export type CoreTrackId = "dsa" | "dbms";
 export type ComfortLanguage = "Hindi" | "Tamil" | "Telugu";
 export type MicMode = "vad" | "hold";
@@ -71,7 +72,17 @@ export interface TurnResult {
   follow_up: string | null;
   spoken_reply: string;
   audio_base64: string | null;
+  reframe_audio_base64?: string | null;
 }
+
+export type PlaybackRate = 0.75 | 1.0;
+
+export type ActiveAudioState =
+  | { role: "idle" }
+  | { role: "coach" }
+  | { role: "reframe" }
+  | { role: "sentence"; index: number }
+  | { role: "word"; word: string };
 
 export interface SampleClip {
   id: SampleId;
@@ -88,4 +99,15 @@ export interface SampleClip {
 export interface BannerNotice {
   tone: "warn" | "ok" | "error";
   text: string;
+}
+
+export type CalibrationStatus = "idle" | "testing" | "done" | "blocked";
+
+export interface MicCalibrationReport {
+  avgDbfs: number;
+  peakDbfs: number;
+  noiseLevel: "low" | "moderate" | "high";
+  recommendedMode: MicMode;
+  noisyRatio: number;
+  completedAt: number;
 }

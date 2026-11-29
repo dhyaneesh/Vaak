@@ -76,9 +76,11 @@ def evaluate(answer: Answer, question: dict, repeat: bool = False) -> Result:
     )
     accuracy = round(10 * matched / len(question["rubric"]), 1)
     if repeat:
-        spoken_reply = "Good practice. Review your replay and check which technical points you included."
+        spoken_reply = "Good practice. Listen to your replay and check which technical points you included."
+    elif matched >= len(question["rubric"]):
+        spoken_reply = "Great technical explanation. Now listen to the clear English version and repeat it at your own pace."
     else:
-        spoken_reply = "Try saying this in English. " + question["ideal_reframe"]
+        spoken_reply = "Good start. Listen to the clear English version below and include all the key terms when you repeat."
     return Result(
         action="evaluate", mode_used="local", transcript=transcript, accuracy=accuracy,
         code_switched_tokens=list(dict.fromkeys(switched)),
