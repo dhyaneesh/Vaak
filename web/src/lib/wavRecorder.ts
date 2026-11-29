@@ -111,6 +111,7 @@ function encodeWav(chunks: Float32Array[], inputSampleRate: number): Blob {
 }
 
 export class WavRecorder {
+  private runId = 0;
   private ctx: AudioContext | null = null;
   private stream: MediaStream | null = null;
   private source: MediaStreamAudioSourceNode | null = null;
@@ -134,9 +135,15 @@ export class WavRecorder {
 
   async start(
     callbacks: RecorderCallbacks,
-    options: { capturePcm: boolean; monitorNoise: boolean; hasWords?: () => boolean }
+    options: {
+      capturePcm: boolean;
+      monitorNoise: boolean;
+      hasWords?: () => boolean;
+      noiseSuppression?: boolean;
+    }
   ): Promise<void> {
     this.stopImmediate();
+    const runId = this.runId;
     this.callbacks = callbacks;
     this.capturingPcm = options.capturePcm;
     this.monitorNoise = options.monitorNoise;
@@ -151,17 +158,23 @@ export class WavRecorder {
       throw new Error("Microphone API is unavailable in this browser.");
     }
 
-    this.stream = await navigator.mediaDevices.getUserMedia({
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: true,
-        noiseSuppression: false, // keep real ambient floor measurable for Hostel Noise detection
+        noiseSuppression: options.noiseSuppression ?? false,
         autoGainControl: true,
       },
     });
+    if (this.runId !== runId) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    this.stream = stream;
 
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     this.ctx = new AudioCtx();
     if (this.ctx.state === "suspended") await this.ctx.resume();
+    if (this.runId !== runId) return;
 
     this.source = this.ctx.createMediaStreamSource(this.stream);
     this.analyser = this.ctx.createAnalyser();
@@ -227,6 +240,7 @@ export class WavRecorder {
     const now = performance.now();
     const elapsedSeconds = (now - this.startedAt) / 1000;
     this.callbacks.onFrame({ rms, dbfs, bins, elapsedSeconds });
+    if (!this.recording) return;
 
     // VAD transitions & false-start detection
     if (!this.isSpeaking && rms >= SPEECH_START_THRESHOLD) {
@@ -285,6 +299,7 @@ export class WavRecorder {
   }
 
   stopImmediate(): void {
+    this.runId += 1;
     this.recording = false;
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);

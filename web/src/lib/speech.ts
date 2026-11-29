@@ -155,6 +155,7 @@ export class VoiceSpeaker {
   private currentUrl: string | null = null;
   private pauseTimer: number | null = null;
   private playToken = 0;
+  private finishPlayback: (() => void) | null = null;
 
   stop(): void {
     this.playToken += 1;
@@ -163,6 +164,8 @@ export class VoiceSpeaker {
       this.pauseTimer = null;
     }
     this.stopCurrentElement();
+    this.finishPlayback?.();
+    this.finishPlayback = null;
   }
 
   private stopCurrentElement(): void {
@@ -207,6 +210,7 @@ export class VoiceSpeaker {
       if (this.playToken !== token) return;
       if (step.pauseAfterMs && step.pauseAfterMs > 0 && i < steps.length - 1) {
         await new Promise<void>((resolve) => {
+          this.finishPlayback = resolve;
           this.pauseTimer = window.setTimeout(() => {
             this.pauseTimer = null;
             resolve();
@@ -238,6 +242,7 @@ export class VoiceSpeaker {
         this.currentUrl = url;
 
         await new Promise<void>((resolve, reject) => {
+          this.finishPlayback = resolve;
           const audio = new Audio(url);
           const pitched = audio as HTMLAudioElement & {
             preservesPitch?: boolean;
@@ -253,12 +258,15 @@ export class VoiceSpeaker {
           audio.onerror = () => reject(new Error("Audio decode failed"));
           audio.play().catch(reject);
         });
+        if (this.playToken !== token) return;
+        this.finishPlayback = null;
         this.stopCurrentElement();
-        if (this.playToken === token) options?.onEnd?.();
+        options?.onEnd?.();
         return;
       } catch {
-        this.stopCurrentElement();
         if (this.playToken !== token) return;
+        this.finishPlayback = null;
+        this.stopCurrentElement();
         // Degrade gracefully to browser speechSynthesis
       }
     }
@@ -269,6 +277,7 @@ export class VoiceSpeaker {
     }
 
     await new Promise<void>((resolve) => {
+      this.finishPlayback = resolve;
       const utter = new SpeechSynthesisUtterance(text);
       utter.lang = "en-IN";
       utter.rate = Math.max(0.65, Math.min(1.2, rate));
@@ -280,6 +289,9 @@ export class VoiceSpeaker {
       window.speechSynthesis.speak(utter);
     });
 
-    if (this.playToken === token) options?.onEnd?.();
+    if (this.playToken === token) {
+      this.finishPlayback = null;
+      options?.onEnd?.();
+    }
   }
 }
