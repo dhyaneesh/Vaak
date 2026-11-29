@@ -35,7 +35,7 @@ jobs:
         run: |
           test ! -e .env
           env -u SARVAM_API_KEY docker compose up --build -d
-          curl --fail --silent --show-error --retry 10 --retry-connrefused http://localhost:3000/api/health |
+          curl --fail --silent --show-error --retry 10 --retry-all-errors http://localhost:3000/api/health |
             jq --exit-status '.status == "ok" and .mode_used == "local"'
       - name: Show service logs on failure
         if: failure()
