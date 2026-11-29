@@ -3,7 +3,9 @@ export type SourceTab = "dsa" | "dbms" | "company" | "jd";
 export type CoreTrackId = "dsa" | "dbms";
 export type ComfortLanguage = "Hindi" | "Tamil" | "Telugu";
 export type MicMode = "vad" | "hold";
-export type SampleId = "hash-map-hi" | "binary-search-ta" | "acid-hi";
+export type SampleLanguageCode = "hi" | "ta" | "te";
+export type SampleTopic = "hash-map" | "binary-search" | "acid";
+export type SampleId = `${SampleTopic}-${SampleLanguageCode}`;
 export type ModeUsed = "local" | "cloud";
 
 export type SessionPhase =
@@ -87,13 +89,12 @@ export type ActiveAudioState =
 export interface SampleClip {
   id: SampleId;
   track: CoreTrackId;
-  questionId: string;
+  questionId: SampleTopic;
   comfortLanguage: ComfortLanguage;
+  languageCode: SampleLanguageCode;
   title: string;
-  subtitle: string;
   durationSeconds: number;
   url: string;
-  previewTranscript: string;
 }
 
 export interface BannerNotice {

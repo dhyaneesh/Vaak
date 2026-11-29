@@ -1,3 +1,6 @@
+from pathlib import Path
+import wave
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -60,10 +63,31 @@ def test_clarify(confidence, transcript):
     assert response.json()["accuracy"] is None
 
 
-def test_sample():
-    response = client.post("/api/turn", json={**QUESTION, "sample_id": "hash-map-hi"})
+@pytest.mark.parametrize(("topic", "track"), [
+    ("hash-map", "dsa"), ("binary-search", "dsa"), ("acid", "dbms"),
+])
+@pytest.mark.parametrize(("code", "language"), [
+    ("hi", "Hindi"), ("ta", "Tamil"), ("te", "Telugu"),
+])
+def test_sample(topic, track, code, language):
+    sample_id = f"{topic}-{code}"
+    response = client.post("/api/turn", json={
+        "track": track, "question_id": topic, "sample_id": sample_id,
+        "comfort_language": language,
+    })
     assert response.status_code == 200
-    assert response.json()["accuracy"] == 10
+    result = response.json()
+    assert result["action"] == "evaluate"
+    assert result["mode_used"] == "local"
+    assert result["accuracy"] >= 8
+    assert result["code_switch_percent"] > 0
+
+    path = Path(__file__).resolve().parents[2] / "web" / "public" / "samples" / f"{sample_id}.wav"
+    with wave.open(str(path), "rb") as clip:
+        assert (clip.getnchannels(), clip.getframerate(), clip.getsampwidth()) == (1, 16000, 2)
+        duration = clip.getnframes() / clip.getframerate()
+    assert 3 < duration <= 30
+    assert duration == pytest.approx(local_fallback.SAMPLES[sample_id][3], abs=0.005)
 
 
 def test_repeat():

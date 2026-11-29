@@ -27,9 +27,51 @@ MIXED_WORDS = frozenset(
     "undi untundi ante kani kosam tho kuda ayyithe".split()
 )
 SAMPLES = {
-    "hash-map-hi": ("dsa", "hash-map", "Hash function se bucket milta hai. Agar collision ho toh chaining karte hain. Lookup O(1) hota hai.", 10),
-    "binary-search-ta": ("dsa", "binary-search", "Sorted array la middle element compare pannuvom. Ovvoru step layum half discard panni logarithmic time la find pannuvom.", 10),
-    "acid-hi": ("dbms", "acid", "Transaction mein atomicity ka matlab all or nothing hai. Consistency constraints rakhti hai aur isolation concurrent changes ko handle karta hai. Durability se committed data persist hota hai.", 14),
+    "hash-map-hi": (
+        "dsa", "hash-map",
+        "Hash function से bucket मिलता है। अगर collision हो, तो chaining करते हैं। Average lookup O(1) होता है।",
+        9.79,
+    ),
+    "binary-search-hi": (
+        "dsa", "binary-search",
+        "Sorted array में target को middle element से compare करते हैं। हर step में आधा search space छोड़ देते हैं, इसलिए time complexity O(log n) होती है।",
+        11.95,
+    ),
+    "acid-hi": (
+        "dbms", "acid",
+        "Atomicity का मतलब all or nothing है। Consistency constraints बनाए रखती है। Isolation concurrent transactions को अलग रखती है। Durability से committed data बना रहता है।",
+        15.19,
+    ),
+    "hash-map-ta": (
+        "dsa", "hash-map",
+        "Hash function மூலமாக bucket கிடைக்கும். Collision வந்தால் chaining பயன்படுத்துவோம். Average lookup O(1) ஆக இருக்கும்.",
+        9.96,
+    ),
+    "binary-search-ta": (
+        "dsa", "binary-search",
+        "Sorted array ல target ஐ middle element உடன் compare பண்ணுவோம். ஒவ்வொரு step லயும் பாதி search space ஐ நீக்குவோம். Time complexity O(log n).",
+        11.98,
+    ),
+    "acid-ta": (
+        "dbms", "acid",
+        "Atomicity என்றால் all or nothing. Consistency constraints ஐ காக்கும். Isolation concurrent transactions ஐ தனியாக வைக்கும். Durability committed data வை சேமிக்கும்.",
+        13.49,
+    ),
+    "hash-map-te": (
+        "dsa", "hash-map",
+        "Hash function తో bucket ఎంచుకుంటాం. Collision వస్తే chaining వాడతాం. Average lookup O(1) లో జరుగుతుంది.",
+        9.12,
+    ),
+    "binary-search-te": (
+        "dsa", "binary-search",
+        "Sorted array లో target ని middle element తో compare చేస్తాం. ప్రతి step లో search space సగం తగ్గుతుంది. Time complexity O(log n).",
+        11.21,
+    ),
+    "acid-te": (
+        "dbms", "acid",
+        "Atomicity అంటే all or nothing. Consistency constraints ని కాపాడుతుంది. Isolation concurrent transactions ని వేరుగా ఉంచుతుంది. Durability వల్ల committed data నిలుస్తుంది.",
+        13.78,
+    ),
 }
 
 

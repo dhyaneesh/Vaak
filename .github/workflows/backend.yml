@@ -1,4 +1,4 @@
-name: Zero-Key Backend
+name: Vaak CI/CD
 
 on:
   pull_request:
@@ -43,3 +43,59 @@ jobs:
       - name: Stop services
         if: always()
         run: docker compose down
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: [pytest, docker]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: railway-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: npm install --global @railway/cli@5.77.0
+      - name: Deploy API and web to Railway
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_PROJECT: 7012a10f-f52b-425c-b492-080184f81b43
+          RAILWAY_ENVIRONMENT: 7261d894-a6f5-4006-bbba-5f75e761e821
+        run: |
+          if [[ -z "$RAILWAY_TOKEN" ]]; then
+            echo "::error::The RAILWAY_TOKEN repository secret is missing."
+            exit 1
+          fi
+
+          deploy() {
+            local directory=$1 service=$2 deployment_id status
+            local scope=(--project "$RAILWAY_PROJECT" --environment "$RAILWAY_ENVIRONMENT" --service "$service")
+            deployment_id=$(railway up "$directory" --path-as-root "${scope[@]}" --detach --json \
+              --message "GitHub Actions ${GITHUB_SHA}" | jq -er '.deploymentId')
+            echo "Waiting for $directory deployment $deployment_id"
+            for attempt in {1..80}; do
+              status=$(railway deployment list "${scope[@]}" --json \
+                | jq -r --arg id "$deployment_id" '.[] | select(.id == $id) | .status')
+              case "$status" in
+                SUCCESS) return 0 ;;
+                FAILED|CRASHED|SKIPPED|REMOVED|REMOVING|NEEDS_APPROVAL|SLEEPING)
+                  echo "::error::$directory deployment $deployment_id ended in $status"
+                  return 1 ;;
+              esac
+              sleep 5
+            done
+            echo "::error::Timed out waiting for $directory deployment $deployment_id"
+            return 1
+          }
+
+          deploy api c1b100e4-bc11-43e0-bd01-28684379fb2b
+          deploy web e0db5740-6c47-4a94-b19c-0417b3ddea2c
+      - name: Verify the live app
+        run: |
+          curl --fail --silent --show-error --retry 8 --retry-all-errors --max-time 10 \
+            https://vaak.up.railway.app/api/health |
+            jq --exit-status '.status == "ok" and .mode_used == "cloud"'

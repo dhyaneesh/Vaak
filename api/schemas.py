@@ -19,7 +19,11 @@ class Answer(BaseModel):
     transcript: str = Field(default="", max_length=3000)
     confidence: float | None = Field(default=None, ge=0, le=1)
     duration_seconds: float | None = Field(default=None, gt=0, le=30)
-    sample_id: Literal["hash-map-hi", "binary-search-ta", "acid-hi"] | None = None
+    sample_id: Literal[
+        "hash-map-hi", "binary-search-hi", "acid-hi",
+        "hash-map-ta", "binary-search-ta", "acid-ta",
+        "hash-map-te", "binary-search-te", "acid-te",
+    ] | None = None
     comfort_language: Literal["Hindi", "Tamil", "Telugu"] = "Hindi"
     custom_question: CustomQuestion | None = None
 
