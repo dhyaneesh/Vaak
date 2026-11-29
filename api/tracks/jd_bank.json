@@ -1,0 +1,182 @@
+[
+  {
+    "id": "jd-react-state-effect",
+    "skills": ["react", "frontend", "javascript", "typescript", "hooks", "ui", "dom"],
+    "question": "How does React decide when to re-render a component, and why do list items need stable keys?",
+    "keyterms": ["state", "props", "reconciliation", "key", "virtual DOM"],
+    "rubric": [
+      ["state", "setstate"],
+      ["props"],
+      ["re-render", "reconciliation", "diff"],
+      ["key", "stable key"],
+      ["index", "reorder", "preserve state"]
+    ],
+    "ideal_reframe": "React re-renders a component when its state or props change and reconciles the updated tree against the previous one. Stable keys let React match existing list items across reorders so DOM nodes and local state are not mixed up.",
+    "follow_up": "Why can using an array index as a key cause subtle bugs when inserting at the top of a list?"
+  },
+  {
+    "id": "jd-js-closures",
+    "skills": ["javascript", "typescript", "node", "frontend", "react", "closures"],
+    "question": "What is a closure in JavaScript, and where do developers use it in real apps?",
+    "keyterms": ["closure", "lexical scope", "outer function", "private state", "callback"],
+    "rubric": [
+      ["closure"],
+      ["lexical", "scope", "outer"],
+      ["remember", "retains", "access"],
+      ["private", "encapsulation", "state"],
+      ["callback", "debounce", "event handler"]
+    ],
+    "ideal_reframe": "A closure happens when an inner function remembers variables from its outer lexical scope even after the outer function returns. Developers rely on closures for private state, debouncing, and async callbacks.",
+    "follow_up": "How can a closure accidentally retain memory longer than intended?"
+  },
+  {
+    "id": "jd-http-https-tls",
+    "skills": ["http", "https", "networking", "web", "backend", "api", "security"],
+    "question": "What happens during an HTTPS handshake, and what does TLS protect against?",
+    "keyterms": ["TLS", "certificate", "public key", "session key", "encryption"],
+    "rubric": [
+      ["tls", "ssl", "handshake"],
+      ["certificate", "ca", "identity"],
+      ["public key", "asymmetric"],
+      ["session key", "symmetric"],
+      ["encrypt", "tampering", "eavesdropping"]
+    ],
+    "ideal_reframe": "During a TLS handshake, the client verifies the server's certificate and uses asymmetric cryptography to agree on a shared symmetric session key. All subsequent HTTP traffic is encrypted and integrity-checked against eavesdropping and tampering.",
+    "follow_up": "Why does TLS switch from asymmetric to symmetric encryption after the handshake?"
+  },
+  {
+    "id": "jd-docker-containers",
+    "skills": ["docker", "devops", "cloud", "linux", "kubernetes", "ci", "deployment"],
+    "question": "How is a Docker container different from a virtual machine?",
+    "keyterms": ["container", "host kernel", "virtual machine", "isolation", "startup"],
+    "rubric": [
+      ["host kernel", "shared kernel", "kernel"],
+      ["virtual machine", "guest os", "hypervisor"],
+      ["lightweight", "smaller", "overhead"],
+      ["isolation", "namespaces", "cgroups"],
+      ["startup", "fast", "seconds"]
+    ],
+    "ideal_reframe": "A virtual machine runs a full guest operating system on a hypervisor, whereas a Docker container shares the host OS kernel using Linux namespaces and cgroups for isolation. As a result, containers use far less memory and start in seconds.",
+    "follow_up": "Why do multi-stage Docker builds keep production images smaller and safer?"
+  },
+  {
+    "id": "jd-git-merge-rebase",
+    "skills": ["git", "ci", "github", "backend", "frontend", "internship", "software"],
+    "question": "When would you use git merge versus git rebase on a feature branch?",
+    "keyterms": ["merge", "rebase", "commit history", "linear", "shared branch"],
+    "rubric": [
+      ["merge", "merge commit"],
+      ["rebase", "replay"],
+      ["linear", "history"],
+      ["shared", "public", "rewrite"],
+      ["conflict", "feature branch"]
+    ],
+    "ideal_reframe": "Git merge preserves the exact branch history with a merge commit, while rebase replays your local commits onto the latest main branch for a linear history. Never rebase commits already pushed to a shared branch because rewriting history breaks teammates' trees.",
+    "follow_up": "What does git pull --rebase do differently from a plain git pull?"
+  },
+  {
+    "id": "jd-python-gil-async",
+    "skills": ["python", "fastapi", "django", "flask", "backend", "ml", "ai"],
+    "question": "How does Python's GIL affect multithreading, and how do you handle CPU-bound work?",
+    "keyterms": ["GIL", "threads", "I/O bound", "CPU bound", "multiprocessing"],
+    "rubric": [
+      ["gil", "global interpreter lock"],
+      ["one thread", "bytecode"],
+      ["i/o", "network"],
+      ["cpu", "cpu-bound"],
+      ["multiprocessing", "processes", "worker"]
+    ],
+    "ideal_reframe": "In CPython, the Global Interpreter Lock allows only one thread to execute Python bytecode at a time, so threads still help I/O-bound tasks but cannot speed up pure Python CPU work. For CPU-bound workloads, use multiprocessing or native C extensions.",
+    "follow_up": "Why is FastAPI with async/await still fast for concurrent API calls despite the GIL?"
+  },
+  {
+    "id": "jd-sql-nosql",
+    "skills": ["sql", "nosql", "mongodb", "postgres", "postgresql", "mysql", "database", "dbms"],
+    "question": "How do you decide between a relational SQL database and a document NoSQL store?",
+    "keyterms": ["schema", "ACID", "joins", "document", "scale"],
+    "rubric": [
+      ["schema", "structured", "flexible"],
+      ["acid", "transactions"],
+      ["joins", "relations", "relational"],
+      ["document", "nested", "json"],
+      ["horizontal", "scale", "read pattern"]
+    ],
+    "ideal_reframe": "Choose SQL when data is highly relational and needs strict schemas, complex joins, and multi-row ACID transactions. Choose a document NoSQL database when records are self-contained, schemas evolve quickly, or horizontal sharding is a primary goal.",
+    "follow_up": "How does JSONB in PostgreSQL blur the line between SQL and document databases?"
+  },
+  {
+    "id": "jd-redis-caching",
+    "skills": ["redis", "cache", "caching", "backend", "system design", "scale", "microservices"],
+    "question": "Why is Redis so fast, and what eviction policies matter when memory fills up?",
+    "keyterms": ["in-memory", "single-threaded", "LRU", "TTL", "persistence"],
+    "rubric": [
+      ["in-memory", "ram", "memory"],
+      ["single-threaded", "event loop"],
+      ["lru", "lfu", "eviction"],
+      ["ttl", "expiration"],
+      ["persistence", "rdb", "aof"]
+    ],
+    "ideal_reframe": "Redis serves data directly from RAM using an efficient single-threaded event loop, avoiding disk latency and lock contention. When memory reaches its limit, TTLs and eviction policies like LRU decide which cold keys to drop first.",
+    "follow_up": "When would you enable AOF persistence instead of treating Redis as a pure cache?"
+  },
+  {
+    "id": "jd-java-gc-memory",
+    "skills": ["java", "spring", "springboot", "backend", "jvm", "oop"],
+    "question": "How does garbage collection work in the JVM, and what can still cause a memory leak?",
+    "keyterms": ["heap", "unreachable", "garbage collector", "references", "memory leak"],
+    "rubric": [
+      ["heap"],
+      ["unreachable", "no reference"],
+      ["garbage collector", "gc", "reclaim"],
+      ["static", "reference", "collection"],
+      ["memory leak", "out of memory"]
+    ],
+    "ideal_reframe": "The JVM garbage collector automatically reclaims heap objects that are no longer reachable from live GC roots. Memory leaks still happen when code keeps unintended references alive, such as unbounded static collections or unclosed listeners.",
+    "follow_up": "Why does generational garbage collection separate young and old heap regions?"
+  },
+  {
+    "id": "jd-api-pagination",
+    "skills": ["api", "rest", "graphql", "backend", "sql", "postgres", "fullstack"],
+    "question": "Why does cursor-based pagination outperform offset pagination on large tables?",
+    "keyterms": ["offset", "cursor", "index", "duplicate rows", "O(1)"],
+    "rubric": [
+      ["offset", "skip", "scan"],
+      ["cursor", "keyset", "last id"],
+      ["index", "seek"],
+      ["duplicate", "skipped", "consistent"],
+      ["large", "deep pages", "performance"]
+    ],
+    "ideal_reframe": "Offset pagination grows slower on deep pages because the database must count and discard all skipped rows, and live inserts can shift results. Cursor pagination seeks directly past the last indexed ID, keeping latency steady and avoiding duplicate items.",
+    "follow_up": "What UX limitation does cursor pagination have compared to page-number links?"
+  },
+  {
+    "id": "jd-ml-overfitting",
+    "skills": ["machine learning", "ml", "ai", "data science", "pytorch", "tensorflow", "llm"],
+    "question": "How do you recognize overfitting in a model, and how do you fix it?",
+    "keyterms": ["training loss", "validation loss", "regularization", "dropout", "more data"],
+    "rubric": [
+      ["training", "memorize"],
+      ["validation", "test", "generalize"],
+      ["regularization", "l2", "weight decay"],
+      ["dropout", "simpler model", "early stopping"],
+      ["data", "augmentation"]
+    ],
+    "ideal_reframe": "Overfitting shows up when training accuracy keeps improving while validation error rises because the model memorizes noise. You reduce it with more diverse data, regularization such as L2 or dropout, early stopping, or a simpler model.",
+    "follow_up": "Why is cross-validation helpful when your dataset is small?"
+  },
+  {
+    "id": "jd-testing-unit-integration",
+    "skills": ["testing", "qa", "jest", "pytest", "ci", "software", "backend", "frontend"],
+    "question": "How do unit tests differ from integration tests, and why do teams need both?",
+    "keyterms": ["unit test", "integration test", "isolated", "dependencies", "confidence"],
+    "rubric": [
+      ["unit", "isolated", "single"],
+      ["integration", "together", "components"],
+      ["fast", "mock"],
+      ["database", "api", "contract"],
+      ["regression", "confidence", "bugs"]
+    ],
+    "ideal_reframe": "Unit tests verify one function or module in isolation with fast mocked dependencies, giving quick feedback on logic bugs. Integration tests exercise real boundaries like API routes and databases together to catch contract and wiring failures.",
+    "follow_up": "What makes an over-mocked unit test brittle during refactoring?"
+  }
+]

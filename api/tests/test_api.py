@@ -40,6 +40,16 @@ def test_turn():
     assert len(result["spoken_reply"].split()) <= 40
     assert result["reframe"]
     assert result["audio_base64"] is None
+    assert result["reframe_audio_base64"] is None
+
+
+def test_tts_endpoint_local_and_validation():
+    ok_res = client.post("/api/tts", json={"text": "logarithmic"})
+    assert ok_res.status_code == 200
+    assert ok_res.json() == {"mode_used": "local", "audio_base64": None}
+
+    bad_res = client.post("/api/tts", json={"text": "   "})
+    assert bad_res.status_code == 422
 
 
 @pytest.mark.parametrize(("confidence", "transcript"), [(0.64, "Hash function and buckets"), (0.9, "hash map")])
@@ -77,3 +87,64 @@ def test_devanagari_and_tamil_tokens_keep_combining_marks():
     result = response.json()
     assert result["code_switched_tokens"] == ["से", "मिलता", "है", "अगर", "हो", "तो", "करते", "हैं"]
     assert result["wpm"] == 120
+
+
+def test_companies_endpoint():
+    response = client.get("/api/companies")
+    assert response.status_code == 200
+    packs = response.json()
+    assert len(packs) == 4
+    assert {p["id"] for p in packs} == {
+        "tcs-infosys", "zoho-freshworks", "amazon-flipkart", "startup-backend",
+    }
+    assert all(len(p["questions"]) == 5 for p in packs)
+
+
+def test_generate_questions_local_company_and_jd_and_custom_turn():
+    # 1. Company preset
+    preset_res = client.post("/api/questions/generate", json={"company_preset": "zoho-freshworks"})
+    assert preset_res.status_code == 200
+    preset = preset_res.json()
+    assert preset["mode_used"] == "local"
+    assert "Zoho" in preset["source_label"]
+    assert len(preset["questions"]) == 5
+
+    # 2. Pasted JD skill matching
+    jd_res = client.post("/api/questions/generate", json={
+        "company": "Razorpay",
+        "role": "Backend Intern",
+        "job_description": "Build REST APIs with PostgreSQL indexing, Redis caching, JWT auth, and Docker.",
+        "count": 4,
+    })
+    assert jd_res.status_code == 200
+    jd = jd_res.json()
+    assert jd["mode_used"] == "local"
+    assert jd["source_label"] == "Razorpay · Backend Intern"
+    assert len(jd["questions"]) == 4
+    assert len(jd["matched_skills"]) >= 2
+
+    # 3. Stateless custom question turn + repeat evaluation
+    custom_q = jd["questions"][0]
+    turn_res = client.post("/api/turn", json={
+        "track": "custom",
+        "question_id": custom_q["id"],
+        "custom_question": custom_q,
+        "transcript": " ".join(custom_q["keyterms"]) + " hai aur yeh important hota hai",
+        "duration_seconds": 8,
+    })
+    assert turn_res.status_code == 200
+    turn_data = turn_res.json()
+    assert turn_data["action"] == "evaluate"
+    assert turn_data["accuracy"] > 0
+    assert turn_data["reframe"] == custom_q["ideal_reframe"]
+
+    rep_res = client.post("/api/repeat", json={
+        "track": "custom",
+        "question_id": custom_q["id"],
+        "custom_question": custom_q,
+        "transcript": custom_q["ideal_reframe"],
+        "duration_seconds": 9,
+    })
+    assert rep_res.status_code == 200
+    assert rep_res.json()["action"] == "evaluate"
+    assert rep_res.json()["code_switch_percent"] == 0

@@ -64,12 +64,14 @@ def test_cloud_wav_contract_and_request_key(mock_sarvam):
                 "follow_up": "What is the load factor?",
                 "spoken_reply": "word " * 50,
             })}}]})
-        assert body == {
-            "model": "bulbul:v4-flash", "speaker": "simran_en_customer",
-            "language_code": "en-IN", "text": " ".join(["word"] * 40),
-            "output_audio_codec": "mp3",
-        }
-        return httpx.Response(200, json={"audios": ["SUQz"]})
+        assert body["model"] == "bulbul:v4-flash"
+        assert body["speaker"] == "simran_en_customer"
+        assert body["language_code"] == "en-IN"
+        assert body["output_audio_codec"] == "mp3"
+        if body["text"] == " ".join(["word"] * 40):
+            return httpx.Response(200, json={"audios": ["SUQz"]})
+        assert body["text"] == "A hash function picks a bucket. Collisions can use chaining."
+        return httpx.Response(200, json={"audios": ["UkVG"]})
 
     mock_sarvam(upstream)
     response = client.post("/api/turn", data=ANSWER, files={"audio": ("answer.wav", make_wav())},
@@ -79,7 +81,28 @@ def test_cloud_wav_contract_and_request_key(mock_sarvam):
     assert result["mode_used"] == "cloud"
     assert result["accuracy"] == 7
     assert result["audio_base64"] == "SUQz"
-    assert paths == ["/speech-to-text", "/v1/chat/completions", "/text-to-speech"]
+    assert result["reframe_audio_base64"] == "UkVG"
+    assert paths == ["/speech-to-text", "/v1/chat/completions", "/text-to-speech", "/text-to-speech"]
+
+
+def test_cloud_phrase_tts_and_fallback(mock_sarvam):
+    def upstream_ok(request):
+        assert request.url.path == "/text-to-speech"
+        body = json.loads(request.content)
+        assert body["model"] == "bulbul:v4-flash"
+        assert body["speaker"] == "simran_en_customer"
+        assert body["text"] == "logarithmic"
+        return httpx.Response(200, json={"audios": ["TE9H"]})
+
+    mock_sarvam(upstream_ok)
+    ok_res = client.post("/api/tts", json={"text": "logarithmic"})
+    assert ok_res.status_code == 200
+    assert ok_res.json() == {"mode_used": "cloud", "audio_base64": "TE9H"}
+
+    mock_sarvam(lambda _req: httpx.Response(503))
+    fb_res = client.post("/api/tts", json={"text": "logarithmic"})
+    assert fb_res.status_code == 200
+    assert fb_res.json() == {"mode_used": "local", "audio_base64": None}
 
 
 @pytest.mark.parametrize("status", [429, 503])
@@ -123,3 +146,45 @@ def test_cloud_clarifies_low_stt_confidence_without_scoring(mock_sarvam):
     assert response.status_code == 200
     assert response.json()["action"] == "clarify"
     assert response.json()["accuracy"] is None
+
+
+def test_cloud_jd_generation_and_fallback(mock_sarvam, caplog):
+    def upstream_ok(request):
+        assert request.url.path == "/v1/chat/completions"
+        body = json.loads(request.content)
+        assert body["model"] == "sarvam-105b-conversations"
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({
+            "matched_skills": ["FastAPI", "PostgreSQL"],
+            "questions": [{
+                "id": "cloud-q1",
+                "question": "How does FastAPI validate request payloads using Pydantic?",
+                "keyterms": ["Pydantic", "schema", "validation", "422", "type hints"],
+                "rubric": [["pydantic"], ["validation", "validate"], ["422"], ["type hints", "schema"]],
+                "ideal_reframe": "FastAPI uses Python type hints with Pydantic models to validate incoming JSON automatically. Invalid payloads are rejected with a structured HTTP 422 response before reaching handler logic.",
+                "follow_up": "When would you add a custom field validator?",
+                "matched_reason": "Tailored for FastAPI JD",
+            }],
+        })}}]})
+
+    mock_sarvam(upstream_ok)
+    res = client.post("/api/questions/generate", json={
+        "company": "Acme",
+        "role": "Python Intern",
+        "job_description": "FastAPI and PostgreSQL services",
+        "count": 1,
+    })
+    assert res.status_code == 200
+    data = res.json()
+    assert data["mode_used"] == "cloud"
+    assert data["questions"][0]["id"] == "cloud-q1"
+
+    # Graceful fallback on Sarvam HTTP 500
+    mock_sarvam(lambda _req: httpx.Response(500))
+    fallback_res = client.post("/api/questions/generate", json={
+        "job_description": "PostgreSQL and Redis backend APIs",
+        "count": 3,
+    })
+    assert fallback_res.status_code == 200
+    assert fallback_res.json()["mode_used"] == "local"
+    assert len(fallback_res.json()["questions"]) == 3
+    assert "HTTP 500" in caplog.text

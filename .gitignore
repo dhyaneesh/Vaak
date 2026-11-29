@@ -1,6 +1,25 @@
+# Local credentials
 .env
+.env.*
+!.env.example
+/.aws/
+/.codex/
+
+# Dependencies, caches, and build output
 node_modules/
 __pycache__/
+.pytest_cache/
 .venv/
-web/dist/
-*.mp3
+*.py[cod]
+*.tsbuildinfo
+/web/dist/
+/coverage/
+.coverage
+
+# Local agent tooling and generated launch media
+/.agents/
+/.taste-skill/
+/skills-lock.json
+/brag-output/
+/brag-output-*/
+/*.mp3

@@ -1,0 +1,334 @@
+[
+  {
+    "id": "tcs-infosys",
+    "name": "TCS / Infosys",
+    "focus": "Core CS, OOP, SQL basics, SDLC",
+    "tags": ["OOP", "SQL", "Java", "SDLC", "Service"],
+    "questions": [
+      {
+        "id": "tcs-oop-polymorphism",
+        "question": "How does runtime polymorphism differ from compile-time polymorphism in OOP?",
+        "keyterms": ["overloading", "overriding", "compile time", "runtime", "inheritance"],
+        "rubric": [
+          ["overloading", "method overloading"],
+          ["overriding", "method overriding"],
+          ["compile time", "static binding"],
+          ["runtime", "dynamic dispatch", "dynamic binding"],
+          ["inheritance", "subclass", "parent"]
+        ],
+        "ideal_reframe": "Compile-time polymorphism uses method overloading resolved during compilation based on parameters. Runtime polymorphism uses method overriding in subclasses, where the actual method is chosen dynamically at runtime.",
+        "follow_up": "Why can't a static method be overridden for runtime polymorphism?",
+        "matched_reason": "Usually asked in TCS / Infosys technical rounds"
+      },
+      {
+        "id": "tcs-primary-unique-key",
+        "question": "What is the difference between a primary key and a unique key in SQL?",
+        "keyterms": ["primary key", "unique key", "null", "one per table", "duplicates"],
+        "rubric": [
+          ["primary key"],
+          ["unique key", "unique"],
+          ["null", "not null"],
+          ["one", "single"],
+          ["duplicate", "duplicates", "distinct"]
+        ],
+        "ideal_reframe": "Both primary and unique keys prevent duplicate values in a column. A table can have only one primary key and it cannot accept nulls, whereas multiple unique keys are allowed and can usually contain null values.",
+        "follow_up": "When would you choose a composite primary key over a surrogate ID?",
+        "matched_reason": "Usually asked in TCS / Infosys SQL checks"
+      },
+      {
+        "id": "tcs-process-thread",
+        "question": "How is a thread different from a process in an operating system?",
+        "keyterms": ["process", "thread", "memory", "shared", "context switch"],
+        "rubric": [
+          ["process"],
+          ["thread"],
+          ["memory", "address space"],
+          ["shared", "share"],
+          ["lightweight", "context switch", "overhead"]
+        ],
+        "ideal_reframe": "A process runs in its own isolated memory space, while threads are lightweight execution units inside a process that share its heap and resources. Because they share memory, switching between threads is faster than switching processes.",
+        "follow_up": "What hazard appears when two threads write to the same shared variable?",
+        "matched_reason": "Usually asked in TCS / Infosys OS viva"
+      },
+      {
+        "id": "tcs-abstract-interface",
+        "question": "When would you use an abstract class instead of an interface?",
+        "keyterms": ["abstract class", "interface", "state", "multiple inheritance", "contract"],
+        "rubric": [
+          ["abstract class", "abstract"],
+          ["interface"],
+          ["state", "fields", "constructor"],
+          ["multiple", "multiple inheritance"],
+          ["contract", "behavior", "shared code"]
+        ],
+        "ideal_reframe": "Use an abstract class when related classes share common state, constructors, or base implementation. Use an interface to define a contract that unrelated classes can implement alongside multiple other interfaces.",
+        "follow_up": "How do default methods in Java interfaces affect this trade-off?",
+        "matched_reason": "Usually asked in TCS / Infosys Java rounds"
+      },
+      {
+        "id": "tcs-sql-where-having",
+        "question": "What is the difference between the WHERE and HAVING clauses in SQL?",
+        "keyterms": ["WHERE", "HAVING", "GROUP BY", "aggregate", "rows"],
+        "rubric": [
+          ["where"],
+          ["having"],
+          ["group by", "groups", "grouped"],
+          ["aggregate", "count", "sum"],
+          ["rows", "before", "after"]
+        ],
+        "ideal_reframe": "WHERE filters individual rows before grouping takes place, so it cannot use aggregate functions. HAVING filters the grouped results after GROUP BY using aggregates like COUNT or SUM.",
+        "follow_up": "Why is filtering early with WHERE usually faster than filtering later with HAVING?",
+        "matched_reason": "Usually asked in TCS / Infosys database rounds"
+      }
+    ]
+  },
+  {
+    "id": "zoho-freshworks",
+    "name": "Zoho / Freshworks",
+    "focus": "Arrays, strings, schema design, HTTP/REST",
+    "tags": ["DSA", "Strings", "REST", "Schema", "Product"],
+    "questions": [
+      {
+        "id": "zoho-hashmap-collision",
+        "question": "How does a hash map handle collisions, and when can lookup degrade to O(n)?",
+        "keyterms": ["hash function", "bucket", "chaining", "O(1)", "O(n)"],
+        "rubric": [
+          ["hash function", "hashing"],
+          ["bucket", "index"],
+          ["chaining", "probing", "linked list"],
+          ["O(1)", "constant time"],
+          ["O(n)", "linear", "poor hash", "same bucket"]
+        ],
+        "ideal_reframe": "A hash map hashes keys into buckets for average O(1) lookup and resolves collisions using chaining or open addressing. If many keys map to the same bucket due to a poor hash function, lookup degrades to O(n).",
+        "follow_up": "How does Java's HashMap prevent worst-case O(n) chains in large buckets?",
+        "matched_reason": "Usually asked in Zoho / Freshworks product rounds"
+      },
+      {
+        "id": "zoho-two-pointer",
+        "question": "When does the two-pointer technique improve an array or string solution?",
+        "keyterms": ["two pointers", "sorted", "in-place", "O(n)", "O(1) space"],
+        "rubric": [
+          ["two pointers", "left", "right"],
+          ["sorted", "order"],
+          ["O(n)", "linear"],
+          ["O(1)", "constant space", "in-place"],
+          ["nested loop", "O(n^2)", "brute force"]
+        ],
+        "ideal_reframe": "The two-pointer pattern replaces nested O(n squared) loops by moving two indices inward or forward across a sorted array or string in linear O(n) time. It also works in-place using O(1) extra space.",
+        "follow_up": "How would you adapt two pointers to remove duplicates from a sorted array in-place?",
+        "matched_reason": "Usually asked in Zoho coding & viva rounds"
+      },
+      {
+        "id": "zoho-rest-put-patch",
+        "question": "How do PUT, POST, and PATCH differ in a REST API?",
+        "keyterms": ["POST", "PUT", "PATCH", "idempotent", "partial update"],
+        "rubric": [
+          ["post", "create"],
+          ["put", "replace"],
+          ["patch", "partial"],
+          ["idempotent", "idempotency"],
+          ["resource", "uri", "endpoint"]
+        ],
+        "ideal_reframe": "POST creates a new resource and is not idempotent, while PUT replaces an entire resource at a known URI idempotently. PATCH applies a partial update to only the fields that changed.",
+        "follow_up": "Which HTTP status code would you return after a successful POST creation?",
+        "matched_reason": "Usually asked in Freshworks backend rounds"
+      },
+      {
+        "id": "zoho-sliding-window",
+        "question": "How does a sliding window solve longest-substring problems efficiently?",
+        "keyterms": ["sliding window", "expand", "shrink", "hash map", "O(n)"],
+        "rubric": [
+          ["sliding window", "window"],
+          ["expand", "right pointer"],
+          ["shrink", "left pointer"],
+          ["hash map", "set", "frequency"],
+          ["O(n)", "linear", "each character"]
+        ],
+        "ideal_reframe": "A sliding window expands the right boundary to include new characters and tracks counts in a hash map or set. Whenever a constraint breaks, it shrinks the left boundary so each character is visited at most twice in O(n) time.",
+        "follow_up": "Why doesn't a standard sliding window work cleanly when array values can be negative?",
+        "matched_reason": "Usually asked in Zoho Round 2 interviews"
+      },
+      {
+        "id": "zoho-db-normalization",
+        "question": "Why do we normalize relational tables, and when might you denormalize?",
+        "keyterms": ["redundancy", "anomalies", "joins", "read heavy", "denormalize"],
+        "rubric": [
+          ["redundancy", "duplicate"],
+          ["anomalies", "update", "consistency"],
+          ["joins", "join"],
+          ["read", "performance", "latency"],
+          ["denormalize", "denormalization"]
+        ],
+        "ideal_reframe": "Normalization removes data redundancy and prevents insert, update, and delete anomalies. Teams selectively denormalize in read-heavy paths when avoiding expensive joins matters more than extra write complexity.",
+        "follow_up": "How do you keep denormalized copies consistent when the source row updates?",
+        "matched_reason": "Usually asked in Zoho / Freshworks design rounds"
+      }
+    ]
+  },
+  {
+    "id": "amazon-flipkart",
+    "name": "Amazon / Flipkart",
+    "focus": "Trees, graphs, complexity, concurrency",
+    "tags": ["SDE-1", "Graphs", "Trees", "Caching", "Scale"],
+    "questions": [
+      {
+        "id": "amz-bfs-dfs",
+        "question": "When would you choose BFS over DFS for a graph problem?",
+        "keyterms": ["BFS", "DFS", "queue", "shortest path", "unweighted"],
+        "rubric": [
+          ["bfs", "breadth first"],
+          ["dfs", "depth first"],
+          ["queue", "level"],
+          ["shortest path", "minimum hops"],
+          ["unweighted", "stack", "recursion"]
+        ],
+        "ideal_reframe": "Choose BFS with a queue when you need the shortest path in an unweighted graph because it explores nodes level by level. Choose DFS with recursion or a stack for full path exploration, cycle detection, or topological sorting.",
+        "follow_up": "What changes if edges have positive weights instead of equal weights?",
+        "matched_reason": "Usually asked in Amazon / Flipkart SDE-1 rounds"
+      },
+      {
+        "id": "amz-lru-cache",
+        "question": "How do you design an LRU cache with O(1) get and put operations?",
+        "keyterms": ["hash map", "doubly linked list", "O(1)", "evict", "least recently used"],
+        "rubric": [
+          ["hash map", "dictionary"],
+          ["doubly linked list", "linked list"],
+          ["O(1)", "constant time"],
+          ["evict", "capacity", "tail"],
+          ["head", "most recent", "move"]
+        ],
+        "ideal_reframe": "Combine a hash map for O(1) key lookup with a doubly linked list ordered by recency. On access or insert, move the node to the head, and when capacity is full evict the tail node in O(1) time.",
+        "follow_up": "Why is a singly linked list not enough for O(1) eviction and promotion?",
+        "matched_reason": "Usually asked in Amazon / Flipkart machine-coding viva"
+      },
+      {
+        "id": "amz-heap-topk",
+        "question": "How does a min-heap find the top K largest elements faster than sorting?",
+        "keyterms": ["min-heap", "size K", "O(n log k)", "O(n log n)", "root"],
+        "rubric": [
+          ["min-heap", "heap", "priority queue"],
+          ["size k", "k elements", "k"],
+          ["O(n log k)", "n log k"],
+          ["O(n log n)", "sorting"],
+          ["root", "smallest", "pop"]
+        ],
+        "ideal_reframe": "Maintain a min-heap of size K so the smallest of the top K candidates always sits at the root. Streaming all N elements takes O(N log K) time and O(K) space, beating full O(N log N) sorting when K is small.",
+        "follow_up": "When would Quickselect outperform a heap for this problem?",
+        "matched_reason": "Usually asked in Amazon DSA interviews"
+      },
+      {
+        "id": "amz-db-deadlock",
+        "question": "What causes a database deadlock and how can an application reduce it?",
+        "keyterms": ["locks", "cycle", "rollback", "lock order", "retry"],
+        "rubric": [
+          ["lock", "locks"],
+          ["cycle", "circular", "waiting"],
+          ["rollback", "abort"],
+          ["order", "consistent order"],
+          ["retry", "short transactions"]
+        ],
+        "ideal_reframe": "A deadlock happens when concurrent transactions wait on each other's locks in a cycle, forcing the database to abort one transaction. Applications reduce deadlocks by acquiring locks in a consistent order, keeping transactions short, and retrying aborted writes.",
+        "follow_up": "How do optimistic locking and version numbers avoid holding long database locks?",
+        "matched_reason": "Usually asked in Flipkart backend rounds"
+      },
+      {
+        "id": "amz-load-balancer-cache",
+        "question": "How does a cache-aside pattern work, and what is cache invalidation risk?",
+        "keyterms": ["cache-aside", "cache miss", "database", "TTL", "stale data"],
+        "rubric": [
+          ["cache miss", "miss"],
+          ["database", "db"],
+          ["populate", "write to cache", "store"],
+          ["ttl", "evict", "invalidate"],
+          ["stale", "consistency"]
+        ],
+        "ideal_reframe": "In cache-aside, the application checks the cache first and on a miss reads from the database before populating the cache. The main risk is serving stale data after writes, which teams mitigate with explicit invalidation and bounded TTLs.",
+        "follow_up": "What happens during a cache stampede when a hot key expires?",
+        "matched_reason": "Usually asked in Amazon / Flipkart system fundamentals"
+      }
+    ]
+  },
+  {
+    "id": "startup-backend",
+    "name": "Startup Backend",
+    "focus": "REST APIs, Postgres indexing, Auth/JWT, Redis",
+    "tags": ["Backend", "Postgres", "JWT", "Redis", "APIs"],
+    "questions": [
+      {
+        "id": "st-jwt-session",
+        "question": "How does JWT authentication differ from server-side sessions?",
+        "keyterms": ["stateless", "signed token", "session store", "revocation", "expiry"],
+        "rubric": [
+          ["stateless", "self-contained"],
+          ["signed", "signature", "verify"],
+          ["session", "redis", "database"],
+          ["revocation", "revoke", "logout"],
+          ["expiry", "short-lived", "refresh"]
+        ],
+        "ideal_reframe": "JWTs are stateless, signed tokens verified without a server lookup, whereas session cookies store state in Redis or a database. Sessions are easier to revoke immediately, while JWTs rely on short expiry times and refresh tokens.",
+        "follow_up": "Why should you never store sensitive secrets in a JWT payload?",
+        "matched_reason": "Usually asked in Startup Backend interviews"
+      },
+      {
+        "id": "st-postgres-index",
+        "question": "How does a B-tree index speed up PostgreSQL queries, and what is the write cost?",
+        "keyterms": ["B-tree", "sorted", "range scan", "write overhead", "storage"],
+        "rubric": [
+          ["b-tree", "balanced tree"],
+          ["sorted", "ordered"],
+          ["range", "seek", "lookup"],
+          ["write", "insert", "update"],
+          ["storage", "space", "memory"]
+        ],
+        "ideal_reframe": "A B-tree index keeps keys sorted in a balanced tree so PostgreSQL can locate exact matches and range scans in logarithmic time. However, every insert or update on indexed columns must also update the index and consume extra disk space.",
+        "follow_up": "Why does column order matter in a composite B-tree index?",
+        "matched_reason": "Usually asked in Startup PostgreSQL screens"
+      },
+      {
+        "id": "st-rate-limiting",
+        "question": "Why do production APIs need rate limiting, and how does a token bucket work?",
+        "keyterms": ["rate limiting", "token bucket", "burst", "refill rate", "429"],
+        "rubric": [
+          ["rate limit", "abuse", "overload"],
+          ["token bucket", "tokens"],
+          ["refill", "steady rate"],
+          ["burst", "capacity"],
+          ["429", "reject", "throttle"]
+        ],
+        "ideal_reframe": "Rate limiting protects backend services from traffic spikes and abusive clients by returning HTTP 429 when quotas are exceeded. A token bucket refills tokens at a steady rate while allowing short bursts up to the bucket capacity.",
+        "follow_up": "Why is Redis commonly used for rate limiting across multiple API replicas?",
+        "matched_reason": "Usually asked in Startup API design interviews"
+      },
+      {
+        "id": "st-async-event-loop",
+        "question": "How does an async event loop handle many concurrent I/O requests on one thread?",
+        "keyterms": ["event loop", "non-blocking", "I/O", "callback", "CPU bound"],
+        "rubric": [
+          ["event loop"],
+          ["non-blocking", "async"],
+          ["i/o", "network", "database"],
+          ["callback", "promise", "queue"],
+          ["cpu", "block", "blocking"]
+        ],
+        "ideal_reframe": "An event loop offloads slow network or disk I/O to the OS and keeps serving other requests until completion callbacks are ready. It excels at high-concurrency I/O, but heavy CPU-bound work on that thread will block every other request.",
+        "follow_up": "How would you handle a heavy image-processing job without blocking the event loop?",
+        "matched_reason": "Usually asked in Node.js / FastAPI backend rounds"
+      },
+      {
+        "id": "st-idempotency-key",
+        "question": "Why are idempotency keys critical for payment or order creation APIs?",
+        "keyterms": ["idempotency", "retry", "timeout", "duplicate charge", "unique key"],
+        "rubric": [
+          ["idempotent", "idempotency"],
+          ["retry", "retries"],
+          ["timeout", "network"],
+          ["duplicate", "double charge"],
+          ["unique key", "store", "same response"]
+        ],
+        "ideal_reframe": "When a network timeout occurs after a server processes a payment, the client may safely retry the request. Storing a client-generated idempotency key ensures the server returns the original response instead of creating a duplicate charge.",
+        "follow_up": "How long should you retain idempotency keys in storage?",
+        "matched_reason": "Usually asked in FinTech & Startup Backend rounds"
+      }
+    ]
+  }
+]
