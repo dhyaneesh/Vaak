@@ -38,7 +38,7 @@ When no API key is present:
 - **TTS:** `edge-tts` (`en-IN-NeerjaNeural`) returning base64 MP3; if outbound network is blocked, return `audio_base64: null` so frontend falls back to `window.speechSynthesis`.
 
 ## Required Voice UX & Failure Handlers
-1. **Setup:** Track (`DSA`, `DBMS`), Comfort Language (`Hindi`, `Tamil`, `Telugu`), Mic Mode (`Hands-Free VAD`, `Hold-to-Speak`), optional BYOK gear modal (`X-Sarvam-Key` in memory only).
+1. **Setup:** Track (`DSA`, `DBMS`), Comfort Language (`Hindi`, `Tamil`, `Telugu`), Mic Mode (`Hands-Free VAD`, `Hold-to-Speak`).
 2. **State Machine:** `IDLE -> ASKING -> BUFFER_3S -> LISTENING -> THINKING -> COACHING -> REPEAT_LISTEN -> SCORECARD`.
 3. **Barge-In:** Starting speech or pressing mic during `ASKING`/`COACHING` immediately pauses `<audio>` / cancels `speechSynthesis` and transitions to `LISTENING`.
 4. **Hostel Noise Fallback:** Web Audio `AnalyserNode` monitors RMS floor; if noise stays above threshold for 3s or triggers 2 false VAD starts, auto-switch to `Hold-to-Speak` and alert the user verbally.

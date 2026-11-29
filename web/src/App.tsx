@@ -53,6 +53,9 @@ const CALIBRATION_DURATION_MS = 5000;
 const CALIBRATION_NOISY_RMS = 0.055; // ≈ -25.2 dBFS sustained ambient noise
 const CALIBRATION_HIGH_DBFS = -28;
 const CALIBRATION_MODERATE_DBFS = -38;
+const BARGE_IN_MIN_DBFS = -27;
+const BARGE_IN_NOISE_MARGIN_DB = 8;
+const BARGE_IN_VOICE_SECONDS = 0.12;
 
 const FALLBACK_TRACKS: TracksMap = {
   dsa: [
@@ -114,6 +117,7 @@ export default function App() {
   const recorderRef = useRef<WavRecorder | null>(null);
   const listenerRef = useRef<TranscriptListener | null>(null);
   const speakerRef = useRef<VoiceSpeaker | null>(null);
+  const restartListeningRef = useRef<(isRepeat: boolean) => void>(() => {});
 
   const freezeTimerRef = useRef<number | null>(null);
   const silenceSubmitTimerRef = useRef<number | null>(null);
@@ -701,11 +705,6 @@ export default function App() {
 
       playFieldTone("stop", soundEnabled);
 
-      if (recorded?.url) {
-        if (isRepeat) replaceRepeatUrl(recorded.url);
-        else replaceOriginalUrl(recorded.url);
-      }
-
       setPhase("THINKING");
       setNotice(null);
 
@@ -734,14 +733,19 @@ export default function App() {
 
         // Low-Confidence Retry (no penalty)
         if (result.action === "clarify") {
+          if (recorded?.url) URL.revokeObjectURL(recorded.url);
           setNotice({
             tone: "warn",
             text: `No score penalty — ${result.spoken_reply}`,
           });
-          setPhase(isRepeat ? "REPEAT_LISTEN" : "LISTENING");
-          speakerRef.current?.speak(result.spoken_reply, result.audio_base64);
+          const requestId = phraseReqIdRef.current;
+          await speakerRef.current?.speak(result.spoken_reply, result.audio_base64);
+          if (phraseReqIdRef.current === requestId) restartListeningRef.current(isRepeat);
           return;
         }
+
+        if (isRepeat) replaceRepeatUrl(recorded?.url ?? null);
+        else replaceOriginalUrl(recorded?.url ?? null);
 
         if (isRepeat) {
           setRepeatResult(result);
@@ -755,6 +759,7 @@ export default function App() {
           playCoachingSequence(result);
         }
       } catch (err) {
+        if (recorded?.url) URL.revokeObjectURL(recorded.url);
         const msg =
           err instanceof ApiError
             ? `Evaluation error (${err.status}): ${err.message}`
@@ -782,6 +787,8 @@ export default function App() {
   // Open mic + Web Speech + Hostel Noise & 5s Freeze Nudge
   const beginListening = useCallback(
     async (isRepeat: boolean, activeMicMode: MicMode = micMode) => {
+      const listeningPhase = isRepeat ? "REPEAT_LISTEN" : "LISTENING";
+      phaseRef.current = listeningPhase;
       stopAllAudio();
       transcriptRef.current = "";
       confidenceRef.current = null;
@@ -791,7 +798,7 @@ export default function App() {
       setElapsedSeconds(0);
       setNoisyRoom(false);
       setMicUnavailable(false);
-      setPhase(isRepeat ? "REPEAT_LISTEN" : "LISTENING");
+      setPhase(listeningPhase);
 
       // Play short rising tone just before opening PCM capture
       playFieldTone("start", soundEnabled);
@@ -889,6 +896,10 @@ export default function App() {
     [comfortLanguage, micMode, soundEnabled, stopAllAudio, submitCapturedAnswer]
   );
 
+  useEffect(() => {
+    restartListeningRef.current = beginListening;
+  }, [beginListening]);
+
   // Start full voice interview: ASKING -> BUFFER_3S -> LISTENING
   const startVoiceInterview = useCallback(async () => {
     if (activeQuestions.length === 0) return;
@@ -908,11 +919,48 @@ export default function App() {
 
   // Barge-In during ASKING or COACHING
   const handleBargeIn = useCallback(() => {
-    const isCoaching = phaseRef.current === "COACHING";
+    const playingPhase = phaseRef.current;
+    if (playingPhase !== "ASKING" && playingPhase !== "COACHING") return;
     stopCoachPlayback();
     signalRef.current?.playBargeInCut();
-    beginListening(isCoaching);
+    beginListening(playingPhase === "COACHING");
   }, [beginListening, stopCoachPlayback]);
+
+  const monitoringPlayback =
+    phase === "ASKING" || (phase === "COACHING" && activeAudio.role !== "idle");
+  const bargeInThreshold = calibrationReport
+    ? Math.max(BARGE_IN_MIN_DBFS, calibrationReport.avgDbfs + BARGE_IN_NOISE_MARGIN_DB)
+    : BARGE_IN_MIN_DBFS;
+
+  useEffect(() => {
+    if (!monitoringPlayback || micMode !== "vad") return;
+
+    const monitor = new WavRecorder();
+    let voiceSince: number | null = null;
+    const playbackId = phraseReqIdRef.current;
+    void monitor.start(
+      {
+        onFrame: ({ dbfs, elapsedSeconds }) => {
+          if (phraseReqIdRef.current !== playbackId) return;
+          if (dbfs < bargeInThreshold) {
+            voiceSince = null;
+            return;
+          }
+          voiceSince ??= elapsedSeconds;
+          if (elapsedSeconds - voiceSince >= BARGE_IN_VOICE_SECONDS) {
+            monitor.stopImmediate();
+            handleBargeIn();
+          }
+        },
+      },
+      { capturePcm: false, monitorNoise: false, noiseSuppression: true }
+    ).catch(() => {
+      monitor.stopImmediate();
+      // Manual interruption remains available if the browser denies microphone access.
+    });
+
+    return () => monitor.stopImmediate();
+  }, [bargeInThreshold, handleBargeIn, micMode, monitoringPlayback, phase]);
 
   // Run one of the 3 bundled Hinglish/Tanglish WAV clips
   const runBundledSample = useCallback(
