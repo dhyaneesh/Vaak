@@ -13,17 +13,6 @@ interface TopBarProps {
   onReset: () => void;
 }
 
-const SECTION_LABEL: Record<SessionPhase, string> = {
-  IDLE: "setup",
-  ASKING: "practice",
-  BUFFER_3S: "practice",
-  LISTENING: "practice",
-  THINKING: "practice",
-  COACHING: "review",
-  REPEAT_LISTEN: "repeat",
-  SCORECARD: "compare",
-};
-
 export function TopBar({
   phase,
   modeUsed,
@@ -74,14 +63,6 @@ export function TopBar({
             .
           </span>
         </button>
-
-        <span
-          className="hidden sm:inline-flex items-center gap-2 font-mono-meta text-[12px]"
-          style={{ color: "var(--text-muted)" }}
-        >
-          <span>/</span>
-          <span>{SECTION_LABEL[phase]}</span>
-        </span>
 
         {phase !== "IDLE" && (
           <span

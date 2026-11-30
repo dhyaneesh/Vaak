@@ -1,12 +1,17 @@
+import asyncio
+import base64
 import io
 import json
+import logging
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import urlencode
 import wave
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 from starlette.datastructures import UploadFile
+import websockets
 
 from providers import router
 from providers.local_fallback import SAMPLES
@@ -19,6 +24,7 @@ from schemas import (
     TtsResponse,
 )
 
+logger = logging.getLogger(__name__)
 app = FastAPI(title="Voice-First Interview Trainer")
 TRACKS_DIR = Path(__file__).parent / "tracks"
 TRACKS = {
@@ -121,6 +127,121 @@ async def tts(
     if not payload.text.strip():
         raise HTTPException(status_code=422, detail="Provide text to synthesize.")
     return await router.synthesize_phrase(payload.text, request_key=x_sarvam_key)
+
+
+ALLOWED_STREAM_LANGS = {"hi-IN", "ta-IN", "te-IN", "en-IN", "auto"}
+ALLOWED_STREAM_MODES = {"transcribe", "translate"}
+
+
+@app.websocket("/api/stt/stream")
+async def stt_stream(ws: WebSocket) -> None:
+    await ws.accept()
+    key = router.sarvam_key(ws.headers.get("x-sarvam-key"))
+    if not key:
+        await ws.send_json({"type": "unavailable", "reason": "local_mode"})
+        await ws.close(code=1000)
+        return
+
+    language_code = ws.query_params.get("language_code", "hi-IN")
+    if language_code not in ALLOWED_STREAM_LANGS:
+        language_code = "hi-IN"
+    mode = ws.query_params.get("mode", "transcribe")
+    if mode not in ALLOWED_STREAM_MODES:
+        mode = "transcribe"
+
+    query = urlencode({
+        "model": "saaras:v4",
+        "language_code": language_code,
+        "mode": mode,
+        "sample_rate": "16000",
+        "encoding": "linear16",
+        "endpointing": "vad",
+    })
+    upstream_url = f"wss://api.sarvam.ai/speech-to-text-realtime/ws?{query}"
+
+    try:
+        async with websockets.connect(
+            upstream_url,
+            additional_headers={"Api-Subscription-Key": key},
+            open_timeout=5,
+            close_timeout=2,
+            max_size=2 * 1024 * 1024,
+        ) as upstream:
+            await ws.send_json({"type": "ready"})
+
+            async def client_to_sarvam() -> None:
+                try:
+                    while True:
+                        message = await ws.receive()
+                        if message.get("type") == "websocket.disconnect":
+                            break
+                        raw_bytes = message.get("bytes")
+                        if raw_bytes:
+                            await upstream.send(json.dumps({
+                                "event": "audio_input",
+                                "audio": base64.b64encode(raw_bytes).decode("ascii"),
+                            }))
+                            continue
+                        text_payload = message.get("text")
+                        if text_payload:
+                            try:
+                                ctrl = json.loads(text_payload)
+                            except json.JSONDecodeError:
+                                continue
+                            ctrl_type = ctrl.get("type")
+                            if ctrl_type in ("flush", "end"):
+                                await upstream.send(json.dumps({"event": "end"}))
+                                if ctrl_type == "end":
+                                    break
+                except WebSocketDisconnect:
+                    pass
+
+            async def sarvam_to_client() -> None:
+                async for raw in upstream:
+                    if not isinstance(raw, str):
+                        continue
+                    try:
+                        event = json.loads(raw)
+                    except json.JSONDecodeError:
+                        continue
+                    name = event.get("event")
+                    if name == "transcript.partial":
+                        await ws.send_json({"type": "partial", "text": event.get("text", "")})
+                    elif name == "transcript.final":
+                        await ws.send_json({"type": "final", "text": event.get("text", "")})
+                    elif name in ("vad.speech_start", "vad.speech_end"):
+                        await ws.send_json({"type": "vad", "event": name})
+                    elif name == "error":
+                        logger.warning("Sarvam realtime STT error: %s", event.get("message", name))
+                        if event.get("is_fatal"):
+                            await ws.send_json({
+                                "type": "unavailable",
+                                "reason": event.get("message", "stream_error"),
+                            })
+                            break
+
+            tasks = [
+                asyncio.create_task(client_to_sarvam()),
+                asyncio.create_task(sarvam_to_client()),
+            ]
+            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in pending:
+                task.cancel()
+            for task in done:
+                exc = task.exception()
+                if exc and not isinstance(exc, (WebSocketDisconnect, websockets.ConnectionClosed)):
+                    logger.warning("Sarvam STT proxy task ended with %s", type(exc).__name__)
+    except Exception as error:
+        logger.warning("Sarvam realtime STT unavailable (%s).", type(error).__name__)
+        try:
+            await ws.send_json({"type": "unavailable", "reason": "upstream_unavailable"})
+        except Exception:
+            pass
+    finally:
+        try:
+            await ws.close(code=1000)
+        except Exception:
+            pass
 
 
 async def evaluate(

@@ -3,7 +3,6 @@ import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
 import { TopBar } from "./components/TopBar";
 import { VoiceSignal, type VoiceSignalHandle } from "./components/VoiceSignal";
-import { LevelMeter } from "./components/LevelMeter";
 import { BufferRing } from "./components/BufferRing";
 import { CodeSwitchedText } from "./components/CodeSwitchedText";
 import { AudioReplayCard } from "./components/AudioReplayCard";
@@ -28,16 +27,14 @@ import {
   VoiceSpeaker,
 } from "./lib/speech";
 import { playFieldTone } from "./lib/tones";
+import { SarvamStreamClient } from "./lib/sarvamStream";
 import { WavRecorder } from "./lib/wavRecorder";
 import type {
   ActiveAudioState,
   BannerNotice,
-  CalibrationStatus,
   ComfortLanguage,
   CompanyPack,
   CustomQuestion,
-  MicCalibrationReport,
-  MicMode,
   ModeUsed,
   PlaybackRate,
   SampleClip,
@@ -49,13 +46,8 @@ import type {
   TurnResult,
 } from "./types";
 
-const CALIBRATION_DURATION_MS = 5000;
-const CALIBRATION_NOISY_RMS = 0.055; // ≈ -25.2 dBFS sustained ambient noise
-const CALIBRATION_HIGH_DBFS = -28;
-const CALIBRATION_MODERATE_DBFS = -38;
 const BARGE_IN_MIN_DBFS = -27;
-const BARGE_IN_NOISE_MARGIN_DB = 8;
-const BARGE_IN_VOICE_SECONDS = 0.12;
+const BARGE_IN_VOICE_SECONDS = 0.14;
 
 const FALLBACK_TRACKS: TracksMap = {
   dsa: [
@@ -116,22 +108,17 @@ export default function App() {
   const transportProgressRef = useRef<HTMLDivElement>(null);
   const recorderRef = useRef<WavRecorder | null>(null);
   const listenerRef = useRef<TranscriptListener | null>(null);
+  const streamRef = useRef<SarvamStreamClient | null>(null);
   const speakerRef = useRef<VoiceSpeaker | null>(null);
   const restartListeningRef = useRef<(isRepeat: boolean) => void>(() => {});
 
   const freezeTimerRef = useRef<number | null>(null);
   const silenceSubmitTimerRef = useRef<number | null>(null);
-  const calibrationTimerRef = useRef<number | null>(null);
-  const calibrationSamplesRef = useRef<{ dbfs: number; rms: number }[]>([]);
-  const calibrationStartedAtRef = useRef(0);
-  const calibrationRunIdRef = useRef(0);
-  const userPickedMicModeRef = useRef(false);
   const transcriptRef = useRef("");
   const confidenceRef = useRef<number | null>(null);
   const hadSpeechRef = useRef(false);
+  const speechStartedAtRef = useRef<number | null>(null);
   const phaseRef = useRef<SessionPhase>("IDLE");
-  const isHoldingRef = useRef(false);
-  const micModeRef = useRef<MicMode>("vad");
 
   // App state
   const [tracks, setTracks] = useState<TracksMap>(FALLBACK_TRACKS);
@@ -139,7 +126,6 @@ export default function App() {
   const [sourceTab, setSourceTab] = useState<SourceTab>("dsa");
   const [questionIndex, setQuestionIndex] = useState(0);
   const [comfortLanguage, setComfortLanguage] = useState<ComfortLanguage>("Hindi");
-  const [micMode, setMicMode] = useState<MicMode>("vad");
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [samplesOpen, setSamplesOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -157,17 +143,10 @@ export default function App() {
   const [notice, setNotice] = useState<BannerNotice | null>(null);
   const [liveTranscript, setLiveTranscript] = useState("");
   const [manualText, setManualText] = useState("");
-  const [dbfs, setDbfs] = useState(-60);
   const [bins, setBins] = useState<number[]>(() => Array(56).fill(0));
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [noisyRoom, setNoisyRoom] = useState(false);
-  const [isHolding, setIsHolding] = useState(false);
-  const [micTesting, setMicTesting] = useState(false);
   const [micUnavailable, setMicUnavailable] = useState(false);
-  const [calibrationStatus, setCalibrationStatus] = useState<CalibrationStatus>("idle");
-  const [calibrationProgress, setCalibrationProgress] = useState(0);
-  const [calibrationRemaining, setCalibrationRemaining] = useState(5);
-  const [calibrationReport, setCalibrationReport] = useState<MicCalibrationReport | null>(null);
 
   // Turn results & browser-memory Blob replay URLs
   const [firstResult, setFirstResult] = useState<TurnResult | null>(null);
@@ -181,8 +160,6 @@ export default function App() {
   const phraseReqIdRef = useRef(0);
 
   phaseRef.current = phase;
-  isHoldingRef.current = isHolding;
-  micModeRef.current = micMode;
   playbackRateRef.current = playbackRate;
   activeAudioRef.current = activeAudio;
 
@@ -234,6 +211,7 @@ export default function App() {
 
   if (!recorderRef.current) recorderRef.current = new WavRecorder();
   if (!listenerRef.current) listenerRef.current = new TranscriptListener();
+  if (!streamRef.current) streamRef.current = new SarvamStreamClient();
   if (!speakerRef.current) speakerRef.current = new VoiceSpeaker();
 
   const clearTimers = useCallback(() => {
@@ -245,25 +223,16 @@ export default function App() {
       window.clearTimeout(silenceSubmitTimerRef.current);
       silenceSubmitTimerRef.current = null;
     }
-    if (calibrationTimerRef.current !== null) {
-      window.clearInterval(calibrationTimerRef.current);
-      calibrationTimerRef.current = null;
-    }
   }, []);
 
   const stopAllAudio = useCallback(() => {
-    calibrationRunIdRef.current += 1;
     phraseReqIdRef.current += 1;
     clearTimers();
     speakerRef.current?.stop();
     setActiveAudio({ role: "idle" });
     listenerRef.current?.stop();
+    streamRef.current?.close();
     recorderRef.current?.stopImmediate();
-    setIsHolding(false);
-    setMicTesting(false);
-    setCalibrationStatus((prev) => (prev === "testing" ? "idle" : prev));
-    setCalibrationProgress(0);
-    setDbfs(-60);
     setBins(Array(56).fill(0));
   }, [clearTimers]);
 
@@ -358,20 +327,22 @@ export default function App() {
 
   const resumeRepeatCapture = useCallback(() => {
     if (phaseRef.current !== "REPEAT_LISTEN") return;
-    const prefix = transcriptRef.current.trim();
-    listenerRef.current?.start(
-      (text, conf) => {
-        const combined = prefix ? `${prefix} ${text}`.trim() : text;
-        transcriptRef.current = combined;
-        confidenceRef.current = conf;
-        setLiveTranscript(combined);
-        if (combined.trim().length > 0) hadSpeechRef.current = true;
-      },
-      (errCode) => {
-        if (errCode === "not-allowed") setMicUnavailable(true);
-      }
-    );
-    recorderRef.current?.setCapturePcm(micModeRef.current === "vad");
+    if (!streamRef.current?.isReady) {
+      const prefix = transcriptRef.current.trim();
+      listenerRef.current?.start(
+        (text, conf) => {
+          const combined = prefix ? `${prefix} ${text}`.trim() : text;
+          transcriptRef.current = combined;
+          confidenceRef.current = conf;
+          setLiveTranscript(combined);
+          if (combined.trim().length > 0) hadSpeechRef.current = true;
+        },
+        (errCode) => {
+          if (errCode === "not-allowed") setMicUnavailable(true);
+        }
+      );
+    }
+    recorderRef.current?.setCapturePcm(true);
   }, []);
 
   const playReframeInsideRepeat = useCallback(() => {
@@ -440,6 +411,19 @@ export default function App() {
 
   useEffect(() => () => stopAllAudio(), [stopAllAudio]);
 
+  // Prefetch TTS audio for the active question while on Setup so Start plays immediately in the coach's voice.
+  useEffect(() => {
+    if (phase !== "IDLE" || activeQuestions.length === 0) return;
+    const text = currentQuestion.question.trim();
+    if (!text) return;
+    const timer = window.setTimeout(() => {
+      void fetchPhraseAudio(text);
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [activeQuestions.length, currentQuestion.question, phase]);
+
   const replaceOriginalUrl = useCallback((nextUrl: string | null) => {
     setOriginalAudioUrl((prev) => {
       if (prev && prev.startsWith("blob:")) URL.revokeObjectURL(prev);
@@ -453,169 +437,6 @@ export default function App() {
       return nextUrl;
     });
   }, []);
-
-  // Automatic & manual 5-second Microphone Ambient Noise Calibration
-  const runMicCalibration = useCallback(
-    async (auto: boolean) => {
-      const runId = ++calibrationRunIdRef.current;
-      if (calibrationTimerRef.current !== null) {
-        window.clearInterval(calibrationTimerRef.current);
-        calibrationTimerRef.current = null;
-      }
-      recorderRef.current?.stopImmediate();
-
-      if (!auto) {
-        userPickedMicModeRef.current = false;
-        setNotice(null);
-      }
-
-      calibrationSamplesRef.current = [];
-      setNoisyRoom(false);
-      setCalibrationStatus("testing");
-      setCalibrationProgress(0);
-      setCalibrationRemaining(5);
-      setMicTesting(true);
-
-      try {
-        await recorderRef.current?.start(
-          {
-            onFrame: ({ dbfs: levelDb, bins: spectrum, rms }) => {
-              if (calibrationRunIdRef.current !== runId) return;
-              calibrationSamplesRef.current.push({ dbfs: levelDb, rms });
-              setDbfs(levelDb);
-              setBins(spectrum);
-              setNoisyRoom(rms >= CALIBRATION_NOISY_RMS);
-            },
-          },
-          { capturePcm: false, monitorNoise: false }
-        );
-
-        if (calibrationRunIdRef.current !== runId || phaseRef.current !== "IDLE") {
-          recorderRef.current?.stopImmediate();
-          return;
-        }
-
-        setMicUnavailable(false);
-        calibrationStartedAtRef.current = performance.now();
-
-        calibrationTimerRef.current = window.setInterval(() => {
-          if (calibrationRunIdRef.current !== runId || phaseRef.current !== "IDLE") {
-            if (calibrationTimerRef.current !== null) {
-              window.clearInterval(calibrationTimerRef.current);
-              calibrationTimerRef.current = null;
-            }
-            return;
-          }
-
-          const elapsed = performance.now() - calibrationStartedAtRef.current;
-          const progress = Math.min(1, elapsed / CALIBRATION_DURATION_MS);
-          const remaining = Math.max(0, Math.ceil((CALIBRATION_DURATION_MS - elapsed) / 1000));
-          setCalibrationProgress(progress);
-          setCalibrationRemaining(remaining);
-
-          if (elapsed >= CALIBRATION_DURATION_MS) {
-            if (calibrationTimerRef.current !== null) {
-              window.clearInterval(calibrationTimerRef.current);
-              calibrationTimerRef.current = null;
-            }
-            recorderRef.current?.stopImmediate();
-            setMicTesting(false);
-
-            const samples = calibrationSamplesRef.current;
-            const count = samples.length;
-            const avgDbfs =
-              count > 0
-                ? samples.reduce((sum, s) => sum + s.dbfs, 0) / count
-                : -60;
-            const peakDbfs =
-              count > 0
-                ? samples.reduce((mx, s) => Math.max(mx, s.dbfs), -60)
-                : -60;
-            const noisyFrames = samples.filter((s) => s.rms >= CALIBRATION_NOISY_RMS).length;
-            const noisyRatio = count > 0 ? noisyFrames / count : 0;
-
-            const noiseLevel: MicCalibrationReport["noiseLevel"] =
-              avgDbfs >= CALIBRATION_HIGH_DBFS || noisyRatio >= 0.35
-                ? "high"
-                : avgDbfs >= CALIBRATION_MODERATE_DBFS
-                ? "moderate"
-                : "low";
-            const recommendedMode: MicMode = noiseLevel === "high" ? "hold" : "vad";
-
-            const report: MicCalibrationReport = {
-              avgDbfs,
-              peakDbfs,
-              noiseLevel,
-              recommendedMode,
-              noisyRatio,
-              completedAt: Date.now(),
-            };
-
-            setCalibrationReport(report);
-            setCalibrationStatus("done");
-            setCalibrationProgress(1);
-            setCalibrationRemaining(0);
-            setNoisyRoom(noiseLevel === "high");
-            setDbfs(avgDbfs);
-
-            if (!auto || !userPickedMicModeRef.current) {
-              setMicMode(recommendedMode);
-            }
-            if (!auto) {
-              playFieldTone("complete", soundEnabled);
-            }
-          }
-        }, 100);
-      } catch {
-        if (calibrationRunIdRef.current !== runId) return;
-        setMicUnavailable(true);
-        setMicTesting(false);
-        setCalibrationStatus("blocked");
-        setCalibrationProgress(0);
-        if (!auto) {
-          setNotice({
-            tone: "warn",
-            text: "We couldn't hear you. Check your microphone.",
-          });
-          playFieldTone("error", soundEnabled);
-        }
-      }
-    },
-    [soundEnabled]
-  );
-
-  // Auto-run 5-second microphone calibration on initial Setup load
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      if (phaseRef.current === "IDLE") {
-        void runMicCalibration(true);
-      }
-    }, 180);
-    return () => {
-      window.clearTimeout(timer);
-    };
-    // Intentionally run once on initial mount
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const toggleMicCheck = useCallback(() => {
-    if (calibrationStatus === "testing" || micTesting) {
-      calibrationRunIdRef.current += 1;
-      if (calibrationTimerRef.current !== null) {
-        window.clearInterval(calibrationTimerRef.current);
-        calibrationTimerRef.current = null;
-      }
-      recorderRef.current?.stopImmediate();
-      setMicTesting(false);
-      setCalibrationStatus(calibrationReport ? "done" : "idle");
-      setCalibrationProgress(0);
-      setDbfs(calibrationReport ? calibrationReport.avgDbfs : -60);
-      setBins(Array(56).fill(0));
-      setNoisyRoom(calibrationReport?.noiseLevel === "high");
-      return;
-    }
-    void runMicCalibration(false);
-  }, [calibrationReport, calibrationStatus, micTesting, runMicCalibration]);
 
   const handleSelectCompanyPreset = useCallback((pack: CompanyPack) => {
     setSourceTab("company");
@@ -685,11 +506,14 @@ export default function App() {
       clearTimers();
       listenerRef.current?.stop();
       const recorded = recorderRef.current?.stopAndEncode() ?? null;
-      setIsHolding(false);
+
+      const streamedText = overrideText
+        ? ""
+        : (await streamRef.current?.flushAndClose(550)) ?? "";
 
       const finalTranscript = (
         overrideText ??
-        (transcriptRef.current || manualText)
+        (streamedText || transcriptRef.current || manualText)
       ).trim();
 
       const useCloudWav = modeUsed === "cloud" && Boolean(recorded?.blob) && !overrideText;
@@ -784,15 +608,16 @@ export default function App() {
     ]
   );
 
-  // Open mic + Web Speech + Hostel Noise & 5s Freeze Nudge
+  // Open mic + RNNoise + Silero VAD v5 + Sarvam Realtime STT (Cloud) / Web Speech (Local)
   const beginListening = useCallback(
-    async (isRepeat: boolean, activeMicMode: MicMode = micMode) => {
+    async (isRepeat: boolean) => {
       const listeningPhase = isRepeat ? "REPEAT_LISTEN" : "LISTENING";
       phaseRef.current = listeningPhase;
       stopAllAudio();
       transcriptRef.current = "";
       confidenceRef.current = null;
       hadSpeechRef.current = false;
+      speechStartedAtRef.current = null;
       setLiveTranscript("");
       setManualText("");
       setElapsedSeconds(0);
@@ -814,78 +639,136 @@ export default function App() {
             ? "Take your time. Continue when you're ready."
             : `Take your time. You can answer in ${comfortLanguage} or mix in English.`;
           setNotice({ tone: "ok", text: nudgeMsg });
-          speakerRef.current?.speak(nudgeMsg);
+          const reqId = ++phraseReqIdRef.current;
+          void fetchPhraseAudio(nudgeMsg).then((audioBase64) => {
+            if (
+              phraseReqIdRef.current !== reqId ||
+              (phaseRef.current !== "LISTENING" && phaseRef.current !== "REPEAT_LISTEN") ||
+              hadSpeechRef.current ||
+              transcriptRef.current.trim()
+            ) {
+              return;
+            }
+            void speakerRef.current?.speak(nudgeMsg, audioBase64);
+          });
         }
       }, 5000);
 
-      const speechStarted = listenerRef.current?.start(
-        (text, conf) => {
-          transcriptRef.current = text;
-          confidenceRef.current = conf;
-          setLiveTranscript(text);
-          if (text.trim().length > 0) hadSpeechRef.current = true;
-        },
-        (errCode) => {
-          if (errCode === "not-allowed") setMicUnavailable(true);
+      let browserSpeechStarted = false;
+      const startBrowserSpeechFallback = () => {
+        if (browserSpeechStarted) return;
+        if (phaseRef.current !== listeningPhase) return;
+        browserSpeechStarted = Boolean(
+          listenerRef.current?.start(
+            (text, conf) => {
+              transcriptRef.current = text;
+              confidenceRef.current = conf;
+              setLiveTranscript(text);
+              if (text.trim().length > 0) hadSpeechRef.current = true;
+            },
+            (errCode) => {
+              if (errCode === "not-allowed") setMicUnavailable(true);
+            }
+          )
+        );
+      };
+
+      if (modeUsed === "cloud") {
+        streamRef.current?.connect(
+          { comfortLanguage, isRepeat },
+          {
+            onReady: () => {
+              listenerRef.current?.stop();
+            },
+            onTranscript: (fullText) => {
+              if (phaseRef.current !== listeningPhase) return;
+              transcriptRef.current = fullText;
+              confidenceRef.current = 0.95;
+              setLiveTranscript(fullText);
+              if (fullText.trim().length > 0) hadSpeechRef.current = true;
+            },
+            onUnavailable: () => {
+              startBrowserSpeechFallback();
+            },
+          }
+        );
+      } else {
+        startBrowserSpeechFallback();
+      }
+
+      const scheduleHandsFreeSubmit = (delayMs: number) => {
+        if (silenceSubmitTimerRef.current !== null) {
+          window.clearTimeout(silenceSubmitTimerRef.current);
         }
-      );
+        silenceSubmitTimerRef.current = window.setTimeout(() => {
+          if (
+            phaseRef.current === "LISTENING" ||
+            phaseRef.current === "REPEAT_LISTEN"
+          ) {
+            submitCapturedAnswer(isRepeat);
+          }
+        }, delayMs);
+      };
 
       try {
         await recorderRef.current?.start(
           {
-            onFrame: ({ dbfs: levelDb, bins: spectrum, elapsedSeconds: sec }) => {
-              setDbfs(levelDb);
+            onFrame: ({
+              bins: spectrum,
+              elapsedSeconds: sec,
+            }) => {
               setBins(spectrum);
               setElapsedSeconds(sec);
+            },
+            onPcm16kChunk: (pcm16) => {
+              streamRef.current?.sendPcm(pcm16);
             },
             onVoiceActivity: (speaking) => {
               if (speaking) {
                 hadSpeechRef.current = true;
+                speechStartedAtRef.current ??= performance.now();
                 if (silenceSubmitTimerRef.current !== null) {
                   window.clearTimeout(silenceSubmitTimerRef.current);
                   silenceSubmitTimerRef.current = null;
                 }
-              } else if (
-                activeMicMode === "vad" &&
-                hadSpeechRef.current &&
-                transcriptRef.current.trim().split(/\s+/).length >= 4
-              ) {
-                if (silenceSubmitTimerRef.current !== null) {
-                  window.clearTimeout(silenceSubmitTimerRef.current);
+              } else if (!recorderRef.current?.isNeuralVadActive && hadSpeechRef.current) {
+                // Fallback RMS VAD silence timeout when Silero WASM is unavailable
+                const wordCount = transcriptRef.current.trim().split(/\s+/).filter(Boolean).length;
+                if (wordCount >= 3 || modeUsed === "cloud") {
+                  scheduleHandsFreeSubmit(2200);
                 }
-                silenceSubmitTimerRef.current = window.setTimeout(() => {
-                  if (
-                    phaseRef.current === "LISTENING" ||
-                    phaseRef.current === "REPEAT_LISTEN"
-                  ) {
-                    submitCapturedAnswer(isRepeat);
-                  }
-                }, 2400);
               }
             },
-            onHostelNoise: () => {
+            onSpeechEnd: () => {
+              // Silero VAD v5 already waited redemptionMs (~2.0s) of silence after speech
+              const wordCount = transcriptRef.current.trim().split(/\s+/).filter(Boolean).length;
+              const speechDurationMs = speechStartedAtRef.current
+                ? performance.now() - speechStartedAtRef.current
+                : 0;
+              if (wordCount >= 3 || (modeUsed === "cloud" && speechDurationMs >= 1600)) {
+                scheduleHandsFreeSubmit(250);
+              }
+            },
+            onHighNoiseAdapted: () => {
               setNoisyRoom(true);
-              setMicMode("hold");
-              recorderRef.current?.setMonitorNoise(false);
-              recorderRef.current?.setCapturePcm(false);
-              const verbalAlert =
-                "Background noise is high. Switched to Hold-to-speak so room noise won't interrupt you.";
-              setNotice({ tone: "warn", text: verbalAlert });
-              speakerRef.current?.speak(verbalAlert);
+              setNotice({
+                tone: "warn",
+                text: "Background noise detected — extra noise filtering is on.",
+              });
             },
             onMaxDuration: () => {
               submitCapturedAnswer(isRepeat);
             },
           },
           {
-            capturePcm: activeMicMode === "vad",
-            monitorNoise: activeMicMode === "vad",
-            hasWords: () => transcriptRef.current.trim().length > 0,
+            capturePcm: true,
+            enableVad: true,
+            denoise: true,
           }
         );
       } catch {
         setMicUnavailable(true);
-        if (!speechStarted) {
+        if (!browserSpeechStarted) {
           setNotice({
             tone: "warn",
             text: "We couldn't hear you. Check your microphone or type your answer below.",
@@ -893,7 +776,13 @@ export default function App() {
         }
       }
     },
-    [comfortLanguage, micMode, soundEnabled, stopAllAudio, submitCapturedAnswer]
+    [
+      comfortLanguage,
+      modeUsed,
+      soundEnabled,
+      stopAllAudio,
+      submitCapturedAnswer,
+    ]
   );
 
   useEffect(() => {
@@ -904,15 +793,20 @@ export default function App() {
   const startVoiceInterview = useCallback(async () => {
     if (activeQuestions.length === 0) return;
     stopAllAudio();
+    const reqId = phraseReqIdRef.current;
     setFirstResult(null);
     setRepeatResult(null);
     replaceOriginalUrl(null);
     replaceRepeatUrl(null);
     setNotice(null);
+    phaseRef.current = "ASKING";
     setPhase("ASKING");
 
-    await speakerRef.current?.speak(currentQuestion.question);
-    if (phaseRef.current === "ASKING") {
+    const questionAudio = await fetchPhraseAudio(currentQuestion.question);
+    if (phraseReqIdRef.current !== reqId || phaseRef.current !== "ASKING") return;
+
+    await speakerRef.current?.speak(currentQuestion.question, questionAudio);
+    if (phraseReqIdRef.current === reqId && phaseRef.current === "ASKING") {
       setPhase("BUFFER_3S");
     }
   }, [activeQuestions.length, currentQuestion.question, replaceOriginalUrl, replaceRepeatUrl, stopAllAudio]);
@@ -928,39 +822,48 @@ export default function App() {
 
   const monitoringPlayback =
     phase === "ASKING" || (phase === "COACHING" && activeAudio.role !== "idle");
-  const bargeInThreshold = calibrationReport
-    ? Math.max(BARGE_IN_MIN_DBFS, calibrationReport.avgDbfs + BARGE_IN_NOISE_MARGIN_DB)
-    : BARGE_IN_MIN_DBFS;
 
   useEffect(() => {
-    if (!monitoringPlayback || micMode !== "vad") return;
+    if (!monitoringPlayback) return;
 
     const monitor = new WavRecorder();
     let voiceSince: number | null = null;
     const playbackId = phraseReqIdRef.current;
     void monitor.start(
       {
-        onFrame: ({ dbfs, elapsedSeconds }) => {
+        onFrame: ({ dbfs: levelDb, elapsedSeconds: sec, neuralVadActive: nv }) => {
           if (phraseReqIdRef.current !== playbackId) return;
-          if (dbfs < bargeInThreshold) {
+          // Only use dBFS fallback if Silero VAD v5 did not initialize
+          if (nv) return;
+          if (levelDb < BARGE_IN_MIN_DBFS) {
             voiceSince = null;
             return;
           }
-          voiceSince ??= elapsedSeconds;
-          if (elapsedSeconds - voiceSince >= BARGE_IN_VOICE_SECONDS) {
+          voiceSince ??= sec;
+          if (sec - voiceSince >= BARGE_IN_VOICE_SECONDS) {
             monitor.stopImmediate();
             handleBargeIn();
           }
         },
+        onVoiceActivity: (speaking) => {
+          if (phraseReqIdRef.current !== playbackId || !speaking) return;
+          monitor.stopImmediate();
+          handleBargeIn();
+        },
       },
-      { capturePcm: false, monitorNoise: false, noiseSuppression: true }
+      {
+        capturePcm: false,
+        enableVad: true,
+        denoise: true,
+        bargeInMode: true,
+      }
     ).catch(() => {
       monitor.stopImmediate();
-      // Manual interruption remains available if the browser denies microphone access.
+      // Manual interruption (Space / Barge in button) remains available if mic access is denied.
     });
 
     return () => monitor.stopImmediate();
-  }, [bargeInThreshold, handleBargeIn, micMode, monitoringPlayback, phase]);
+  }, [handleBargeIn, monitoringPlayback, phase]);
 
   // Run a bundled clip for the selected comfort language.
   const runBundledSample = useCallback(
@@ -1002,21 +905,6 @@ export default function App() {
     [playCoachingSequence, replaceOriginalUrl, replaceRepeatUrl, soundEnabled, stopAllAudio, tracks]
   );
 
-  const handleHoldStart = useCallback(() => {
-    if (phaseRef.current !== "LISTENING" && phaseRef.current !== "REPEAT_LISTEN") return;
-    if (isHoldingRef.current) return;
-    stopCoachPlayback();
-    setIsHolding(true);
-    hadSpeechRef.current = true;
-    recorderRef.current?.setCapturePcm(true);
-  }, [stopCoachPlayback]);
-
-  const handleHoldEnd = useCallback(() => {
-    if (!isHoldingRef.current) return;
-    setIsHolding(false);
-    submitCapturedAnswer(phaseRef.current === "REPEAT_LISTEN");
-  }, [submitCapturedAnswer]);
-
   const resetToSetup = useCallback(() => {
     stopAllAudio();
     setPhase("IDLE");
@@ -1035,7 +923,7 @@ export default function App() {
   }, [activeQuestions.length, replaceOriginalUrl, replaceRepeatUrl, stopAllAudio]);
 
   // ===========================================================================
-  // FULL HARDWARE KEYBOARD SHORTCUT SYSTEM (Space, Hold Space, Esc, R, T, N, ?)
+  // FULL HARDWARE KEYBOARD SHORTCUT SYSTEM (Space, Esc, E, S, R, T, N, ?)
   // ===========================================================================
   useEffect(() => {
     const isTyping = (target: EventTarget | null) => {
@@ -1078,8 +966,7 @@ export default function App() {
         } else if (cur === "BUFFER_3S") {
           beginListening(false);
         } else if (cur === "LISTENING" || cur === "REPEAT_LISTEN") {
-          if (micModeRef.current === "hold") handleHoldStart();
-          else submitCapturedAnswer(cur === "REPEAT_LISTEN");
+          submitCapturedAnswer(cur === "REPEAT_LISTEN");
         }
         return;
       }
@@ -1111,25 +998,14 @@ export default function App() {
       }
     };
 
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === "Space" && micModeRef.current === "hold" && isHoldingRef.current) {
-        e.preventDefault();
-        handleHoldEnd();
-      }
-    };
-
     window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keyup", onKeyUp);
     };
   }, [
     beginListening,
     firstResult,
     handleBargeIn,
-    handleHoldEnd,
-    handleHoldStart,
     nextQuestion,
     playCoachTip,
     playExactReframe,
@@ -1212,6 +1088,11 @@ export default function App() {
 
   const qNumStr = String(questionIndex + 1).padStart(2, "0");
   const qTotalStr = String(activeQuestions.length).padStart(2, "0");
+  const showInspector =
+    phase === "IDLE" ||
+    phase === "REPEAT_LISTEN" ||
+    (phase === "COACHING" && Boolean(firstResult)) ||
+    phase === "SCORECARD";
 
   return (
     <div ref={shellRef} className="field-shell">
@@ -1224,7 +1105,7 @@ export default function App() {
         onReset={resetToSetup}
       />
 
-      <main className="field-body">
+      <main className={showInspector ? "field-body" : "field-body field-body--solo"}>
         {/* ======================================================= ZONE A: PRIMARY WORKSPACE */}
         <section className="field-workspace" aria-live="polite">
           {/* ------------------------------- SCREEN 01: SETUP */}
@@ -1466,8 +1347,6 @@ export default function App() {
                           ? "Listening to prompt…"
                           : phase === "BUFFER_3S"
                           ? "Ready…"
-                          : micMode === "hold"
-                          ? "Hold Space or the record button while speaking."
                           : "Listening…"}
                       </span>
                     )}
@@ -1694,149 +1573,87 @@ export default function App() {
         </section>
 
         {/* ======================================================= ZONE B: INSPECTOR */}
-        <aside className="field-inspector" aria-label="Instrument controls and signal telemetry">
-          {phase === "IDLE" && (
-            <>
-              <QuestionSourcePanel
-                sourceTab={sourceTab}
-                companies={companies}
-                selectedCompanyId={selectedCompanyId}
-                generating={generatingJd}
-                onSelectSource={(nextTab) => {
-                  setSourceTab(nextTab);
-                  setQuestionIndex(0);
-                  setNotice(null);
-                }}
-                onSelectCompanyPreset={handleSelectCompanyPreset}
-                onGenerateFromJd={handleGenerateFromJd}
-              />
-
-              <div>
-                <div className="tech-label mb-2">02 / LANGUAGE</div>
-                <div className="seg-bar grid-cols-3">
-                  {(["Hindi", "Tamil", "Telugu"] as ComfortLanguage[]).map((lang) => (
-                    <button
-                      key={lang}
-                      type="button"
-                      className="seg-item"
-                      aria-pressed={comfortLanguage === lang}
-                      onClick={() => setComfortLanguage(lang)}
-                    >
-                      {lang}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <div className="tech-label mb-2">03 / INPUT</div>
-                <div className="seg-bar grid-cols-2">
-                  <button
-                    type="button"
-                    className="seg-item"
-                    aria-pressed={micMode === "vad"}
-                    onClick={() => {
-                      userPickedMicModeRef.current = true;
-                      setMicMode("vad");
-                    }}
-                  >
-                    Hands-free
-                  </button>
-                  <button
-                    type="button"
-                    className="seg-item"
-                    aria-pressed={micMode === "hold"}
-                    onClick={() => {
-                      userPickedMicModeRef.current = true;
-                      setMicMode("hold");
-                    }}
-                  >
-                    Hold-to-speak
-                  </button>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                disabled={activeQuestions.length === 0}
-                className="btn-inst btn-inst--primary w-full !min-h-[46px] !text-[15px]"
-                onClick={startVoiceInterview}
-              >
-                Start session
-              </button>
-
-              <div className="border-t pt-5" style={{ borderColor: "var(--border)" }}>
-                <LevelMeter
-                  dbfs={dbfs}
-                  active={micTesting}
-                  noisy={noisyRoom}
-                  micMode={micMode}
-                  onToggleTest={toggleMicCheck}
-                  testing={micTesting}
-                  calibrationStatus={calibrationStatus}
-                  calibrationProgress={calibrationProgress}
-                  calibrationRemaining={calibrationRemaining}
-                  calibrationReport={calibrationReport}
+        {showInspector && (
+          <aside className="field-inspector" aria-label="Instrument controls and signal telemetry">
+            {phase === "IDLE" && (
+              <>
+                <QuestionSourcePanel
+                  sourceTab={sourceTab}
+                  companies={companies}
+                  selectedCompanyId={selectedCompanyId}
+                  generating={generatingJd}
+                  onSelectSource={(nextTab) => {
+                    setSourceTab(nextTab);
+                    setQuestionIndex(0);
+                    setNotice(null);
+                  }}
+                  onSelectCompanyPreset={handleSelectCompanyPreset}
+                  onGenerateFromJd={handleGenerateFromJd}
                 />
-              </div>
 
-              <div className="border-t pt-4" style={{ borderColor: "var(--border)" }}>
-                <button
-                  type="button"
-                  aria-expanded={samplesOpen}
-                  onClick={() => setSamplesOpen((v) => !v)}
-                  className="btn-inst btn-inst--ghost w-full !justify-between !px-0 font-mono-meta !text-[11px] tracking-[0.06em]"
-                >
-                  <span>TRY A SAMPLE (3 CLIPS)</span>
-                  <span>{samplesOpen ? "−" : "+"}</span>
-                </button>
-                {samplesOpen && (
-                  <div className="mt-2.5 flex flex-col gap-1.5">
-                    {getSampleClips(comfortLanguage).map((clip) => (
+                <div>
+                  <div className="tech-label mb-2">02 / LANGUAGE</div>
+                  <div className="seg-bar grid-cols-3">
+                    {(["Hindi", "Tamil", "Telugu"] as ComfortLanguage[]).map((lang) => (
                       <button
-                        key={clip.id}
+                        key={lang}
                         type="button"
-                        onClick={() => runBundledSample(clip)}
-                        className="btn-inst btn-inst--secondary w-full !min-h-[38px] !justify-between !px-3 !text-[13px]"
+                        className="seg-item"
+                        aria-pressed={comfortLanguage === lang}
+                        onClick={() => setComfortLanguage(lang)}
                       >
-                        <span>{clip.title}</span>
-                        <span
-                          className="font-mono-meta text-[11px]"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          {clip.languageCode.toUpperCase()} · {Math.round(clip.durationSeconds)}s
-                        </span>
+                        {lang}
                       </button>
                     ))}
                   </div>
-                )}
-              </div>
-            </>
-          )}
+                </div>
 
-          {/* Active recording / processing: ONLY digital dBFS meter (zero spoilers!) */}
-          {(phase === "ASKING" ||
-            phase === "BUFFER_3S" ||
-            phase === "LISTENING" ||
-            phase === "THINKING") && (
-            <LevelMeter
-              dbfs={dbfs}
-              active={phase === "LISTENING"}
-              noisy={noisyRoom}
-              micMode={micMode}
-            />
-          )}
+                <button
+                  type="button"
+                  disabled={activeQuestions.length === 0}
+                  className="btn-inst btn-inst--primary w-full !min-h-[46px] !text-[15px]"
+                  onClick={startVoiceInterview}
+                >
+                  Start session
+                </button>
 
-          {/* Repeat listening: dBFS meter + concept coverage guide */}
-          {phase === "REPEAT_LISTEN" && (
-            <>
-              <LevelMeter
-                dbfs={dbfs}
-                active={true}
-                noisy={noisyRoom}
-                micMode={micMode}
-              />
-              <div className="border-t pt-5" style={{ borderColor: "var(--border)" }}>
+                <div className="border-t pt-4" style={{ borderColor: "var(--border)" }}>
+                  <button
+                    type="button"
+                    aria-expanded={samplesOpen}
+                    onClick={() => setSamplesOpen((v) => !v)}
+                    className="btn-inst btn-inst--ghost w-full !justify-between !px-0 font-mono-meta !text-[11px] tracking-[0.06em]"
+                  >
+                    <span>TRY A SAMPLE (3 CLIPS)</span>
+                    <span>{samplesOpen ? "−" : "+"}</span>
+                  </button>
+                  {samplesOpen && (
+                    <div className="mt-2.5 flex flex-col gap-1.5">
+                      {getSampleClips(comfortLanguage).map((clip) => (
+                        <button
+                          key={clip.id}
+                          type="button"
+                          onClick={() => runBundledSample(clip)}
+                          className="btn-inst btn-inst--secondary w-full !min-h-[38px] !justify-between !px-3 !text-[13px]"
+                        >
+                          <span>{clip.title}</span>
+                          <span
+                            className="font-mono-meta text-[11px]"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {clip.languageCode.toUpperCase()} · {Math.round(clip.durationSeconds)}s
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {/* Repeat listening: concept coverage guide */}
+            {phase === "REPEAT_LISTEN" && (
+              <div>
                 <div className="mb-2 flex items-center justify-between">
                   <span className="tech-label">CONCEPT COVERAGE</span>
                   <span className="font-mono-meta text-[12px]" style={{ color: "var(--text-secondary)" }}>
@@ -1849,51 +1666,51 @@ export default function App() {
                   unhitLabel="Concept to include"
                 />
               </div>
-            </>
-          )}
+            )}
 
-          {/* Coaching Inspector: Compact Coach Signal + Concept Coverage */}
-          {phase === "COACHING" && firstResult && (
-            <>
-              <VoiceSignal
-                phase={activeAudio.role !== "idle" ? "COACHING" : "IDLE"}
-                bins={bins}
-                height={64}
-                compact
-              />
-              <div className="border-t pt-5" style={{ borderColor: "var(--border)" }}>
+            {/* Coaching Inspector: Compact Coach Signal + Concept Coverage */}
+            {phase === "COACHING" && firstResult && (
+              <>
+                <VoiceSignal
+                  phase={activeAudio.role !== "idle" ? "COACHING" : "IDLE"}
+                  bins={bins}
+                  height={64}
+                  compact
+                />
+                <div className="border-t pt-5" style={{ borderColor: "var(--border)" }}>
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="tech-label">CONCEPT COVERAGE</span>
+                    <span className="font-mono-meta text-[12px]" style={{ color: "var(--text-secondary)" }}>
+                      {firstCoveredCount} / {firstKeyterms.length}
+                    </span>
+                  </div>
+                  <KeytermChecklist
+                    items={firstKeyterms}
+                    questionId={`${currentQuestion.id}-coach`}
+                    unhitLabel="Concept to include"
+                  />
+                </div>
+              </>
+            )}
+
+            {/* Scorecard Inspector: Final Concept Coverage */}
+            {phase === "SCORECARD" && (
+              <div>
                 <div className="mb-2 flex items-center justify-between">
-                  <span className="tech-label">CONCEPT COVERAGE</span>
-                  <span className="font-mono-meta text-[12px]" style={{ color: "var(--text-secondary)" }}>
-                    {firstCoveredCount} / {firstKeyterms.length}
+                  <span className="tech-label">TAKE 02 / CONCEPT COVERAGE</span>
+                  <span className="font-mono-meta text-[12px]" style={{ color: "var(--success)" }}>
+                    {repeatCoveredCount} / {repeatKeyterms.length}
                   </span>
                 </div>
                 <KeytermChecklist
-                  items={firstKeyterms}
-                  questionId={`${currentQuestion.id}-coach`}
-                  unhitLabel="Concept to include"
+                  items={repeatKeyterms}
+                  questionId={`${currentQuestion.id}-score`}
+                  unhitLabel="Needs detail"
                 />
               </div>
-            </>
-          )}
-
-          {/* Scorecard Inspector: Final Concept Coverage */}
-          {phase === "SCORECARD" && (
-            <div>
-              <div className="mb-2 flex items-center justify-between">
-                <span className="tech-label">TAKE 02 / CONCEPT COVERAGE</span>
-                <span className="font-mono-meta text-[12px]" style={{ color: "var(--success)" }}>
-                  {repeatCoveredCount} / {repeatKeyterms.length}
-                </span>
-              </div>
-              <KeytermChecklist
-                items={repeatKeyterms}
-                questionId={`${currentQuestion.id}-score`}
-                unhitLabel="Needs detail"
-              />
-            </div>
-          )}
-        </aside>
+            )}
+          </aside>
+        )}
       </main>
 
       {/* ======================================================= ZONE D: TRANSPORT BAR */}
@@ -1928,27 +1745,15 @@ export default function App() {
               </button>
             )}
 
-            {(phase === "LISTENING" || phase === "REPEAT_LISTEN") &&
-              (micMode === "hold" && !micUnavailable ? (
-                <button
-                  type="button"
-                  className={isHolding ? "btn-inst btn-inst--record" : "btn-inst btn-inst--primary"}
-                  onPointerDown={handleHoldStart}
-                  onPointerUp={handleHoldEnd}
-                  onPointerLeave={handleHoldEnd}
-                >
-                  {isHolding ? "Release to finish" : "Hold to speak"}{" "}
-                  <kbd className="keycap !hidden sm:!inline-flex !bg-black/20 !text-[#111110] !border-black/25">Space</kbd>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="btn-inst btn-inst--record"
-                  onClick={() => submitCapturedAnswer(phase === "REPEAT_LISTEN")}
-                >
-                  Finish answer <kbd className="keycap !hidden sm:!inline-flex !bg-black/20 !text-[#111110] !border-black/25">Space</kbd>
-                </button>
-              ))}
+            {(phase === "LISTENING" || phase === "REPEAT_LISTEN") && (
+              <button
+                type="button"
+                className="btn-inst btn-inst--record"
+                onClick={() => submitCapturedAnswer(phase === "REPEAT_LISTEN")}
+              >
+                Finish answer <kbd className="keycap !hidden sm:!inline-flex !bg-black/20 !text-[#111110] !border-black/25">Space</kbd>
+              </button>
+            )}
 
             {phase === "THINKING" && (
               <button type="button" className="btn-inst btn-inst--secondary" disabled>
