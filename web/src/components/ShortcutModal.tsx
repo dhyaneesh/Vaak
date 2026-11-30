@@ -9,7 +9,6 @@ interface ShortcutModalProps {
 
 const SHORTCUTS = [
   { key: "Space", desc: "Start, barge in, or finish recording" },
-  { key: "Hold Space", desc: "Hold-to-speak when manual mode is active" },
   { key: "Esc", desc: "Stop playback or cancel active recording" },
   { key: "E", desc: "Hear exact English answer" },
   { key: "S", desc: "Toggle 0.75× slow / 1.0× speed" },

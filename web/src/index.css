@@ -141,6 +141,17 @@ body,
   grid-template-columns: minmax(0, 1fr) var(--inspector-width);
 }
 
+.field-body--solo {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.field-body--solo .field-workspace {
+  border-right: 0;
+  max-width: 860px;
+  width: 100%;
+  margin: 0 auto;
+}
+
 @media (max-width: 1120px) {
   .field-body {
     grid-template-columns: minmax(0, 1fr) 336px;

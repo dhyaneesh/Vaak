@@ -2,7 +2,6 @@ export type TrackId = "dsa" | "dbms" | "custom";
 export type SourceTab = "dsa" | "dbms" | "company" | "jd";
 export type CoreTrackId = "dsa" | "dbms";
 export type ComfortLanguage = "Hindi" | "Tamil" | "Telugu";
-export type MicMode = "vad" | "hold";
 export type SampleLanguageCode = "hi" | "ta" | "te";
 export type SampleTopic = "hash-map" | "binary-search" | "acid";
 export type SampleId = `${SampleTopic}-${SampleLanguageCode}`;
@@ -100,15 +99,4 @@ export interface SampleClip {
 export interface BannerNotice {
   tone: "warn" | "ok" | "error";
   text: string;
-}
-
-export type CalibrationStatus = "idle" | "testing" | "done" | "blocked";
-
-export interface MicCalibrationReport {
-  avgDbfs: number;
-  peakDbfs: number;
-  noiseLevel: "low" | "moderate" | "high";
-  recommendedMode: MicMode;
-  noisyRatio: number;
-  completedAt: number;
 }

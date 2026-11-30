@@ -148,6 +148,7 @@ export async function submitAnswer(args: SubmitAnswerArgs): Promise<TurnResult> 
 }
 
 const phraseAudioCache = new Map<string, string | null>();
+const phraseAudioInFlight = new Map<string, Promise<string | null>>();
 
 export async function fetchPhraseAudio(text: string): Promise<string | null> {
   const key = text.trim();
@@ -155,16 +156,26 @@ export async function fetchPhraseAudio(text: string): Promise<string | null> {
   if (phraseAudioCache.has(key)) {
     return phraseAudioCache.get(key) ?? null;
   }
-  try {
-    const res = await fetch("/api/tts", {
-      method: "POST",
-      headers: buildHeaders("", true),
-      body: JSON.stringify({ text: key.slice(0, 400) }),
-    });
-    const data = await parseResponse<{ mode_used: string; audio_base64: string | null }>(res);
-    phraseAudioCache.set(key, data.audio_base64 ?? null);
-    return data.audio_base64 ?? null;
-  } catch {
-    return null;
+  const existing = phraseAudioInFlight.get(key);
+  if (existing) {
+    return existing;
   }
+  const promise = (async () => {
+    try {
+      const res = await fetch("/api/tts", {
+        method: "POST",
+        headers: buildHeaders("", true),
+        body: JSON.stringify({ text: key.slice(0, 400) }),
+      });
+      const data = await parseResponse<{ mode_used: string; audio_base64: string | null }>(res);
+      phraseAudioCache.set(key, data.audio_base64 ?? null);
+      return data.audio_base64 ?? null;
+    } catch {
+      return null;
+    } finally {
+      phraseAudioInFlight.delete(key);
+    }
+  })();
+  phraseAudioInFlight.set(key, promise);
+  return promise;
 }

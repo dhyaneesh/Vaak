@@ -172,3 +172,9 @@ def test_generate_questions_local_company_and_jd_and_custom_turn():
     assert rep_res.status_code == 200
     assert rep_res.json()["action"] == "evaluate"
     assert rep_res.json()["code_switch_percent"] == 0
+
+
+def test_stt_stream_local_mode():
+    with client.websocket_connect("/api/stt/stream?language_code=hi-IN") as ws:
+        msg = ws.receive_json()
+        assert msg == {"type": "unavailable", "reason": "local_mode"}

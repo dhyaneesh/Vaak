@@ -12,7 +12,7 @@ Choose DSA or DBMS, select Hindi, Tamil, or Telugu as your comfort language, and
 
 ## Try an interview online
 
-1. Choose a track, comfort language, and microphone mode. Hands-free mode listens for speech. Hold-to-speak gives you manual control.
+1. Choose a track and comfort language. Vaak runs completely hands-free with browser-side RNNoise noise suppression, Silero VAD v5 neural speech detection, and Sarvam real-time streaming transcription in Cloud Mode.
 2. Start an interview and answer in your own words. For a mic-free demo, open **Try a Sample** and pick one of the three clips for your selected language.
 3. Review the English reframe and coaching, then repeat the answer. Use the text input if speech recognition or a microphone is unavailable.
 4. Check technical accuracy, words per minute, filler count, and code-switch percentage. The scorecard includes replays when audio was captured or a sample was used.
