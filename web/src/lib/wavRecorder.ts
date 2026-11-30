@@ -150,6 +150,8 @@ export class WavRecorder {
   private fallbackRawChunks: Float32Array[] = [];
   private streamStage: Float32Array = new Float32Array(STREAM_CHUNK_SAMPLES);
   private streamStageLen = 0;
+  private timeData: Float32Array<ArrayBuffer> | null = null;
+  private freqData: Uint8Array<ArrayBuffer> | null = null;
 
   private rafId: number | null = null;
   private startedAt = 0;
@@ -229,6 +231,8 @@ export class WavRecorder {
     this.analyser = this.ctx.createAnalyser();
     this.analyser.fftSize = 256;
     this.analyser.smoothingTimeConstant = 0.78;
+    this.timeData = new Float32Array(this.analyser.fftSize);
+    this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
 
     // Stage 1: RNNoise WASM AudioWorklet (48kHz neural noise suppression)
     let processedStream: MediaStream = this.stream;
@@ -411,14 +415,15 @@ export class WavRecorder {
   private loop = (): void => {
     if (!this.recording || !this.analyser || !this.callbacks) return;
 
-    const timeData = new Float32Array(this.analyser.fftSize);
+    const timeData = this.timeData ?? (this.timeData = new Float32Array(this.analyser.fftSize));
     this.analyser.getFloatTimeDomainData(timeData);
     let sumSq = 0;
     for (let i = 0; i < timeData.length; i++) sumSq += timeData[i] * timeData[i];
     const rms = Math.sqrt(sumSq / timeData.length);
     const dbfs = Math.max(-60, Math.min(0, 20 * Math.log10(Math.max(rms, 1e-4))));
 
-    const freqData = new Uint8Array(this.analyser.frequencyBinCount);
+    const freqData =
+      this.freqData ?? (this.freqData = new Uint8Array(this.analyser.frequencyBinCount));
     this.analyser.getByteFrequencyData(freqData);
     const binCount = 56;
     const usable = Math.min(freqData.length, 96);
@@ -540,6 +545,8 @@ export class WavRecorder {
     this.denoisedDest = null;
     this.source = null;
     this.analyser = null;
+    this.timeData = null;
+    this.freqData = null;
     this.stream = null;
     this.ctx = null;
     this.pcm16kChunks = [];

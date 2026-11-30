@@ -25,6 +25,22 @@ jobs:
       - run: env -u SARVAM_API_KEY python -m pytest -q
         working-directory: api
 
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+
   docker:
     runs-on: ubuntu-latest
     steps:
@@ -46,7 +62,7 @@ jobs:
 
   deploy:
     if: github.ref == 'refs/heads/main'
-    needs: [pytest, docker]
+    needs: [pytest, web, docker]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:

@@ -131,6 +131,7 @@ async def tts(
 
 ALLOWED_STREAM_LANGS = {"hi-IN", "ta-IN", "te-IN", "en-IN", "auto"}
 ALLOWED_STREAM_MODES = {"transcribe", "translate"}
+STREAM_MAX_SECONDS = 35
 
 
 @app.websocket("/api/stt/stream")
@@ -224,9 +225,15 @@ async def stt_stream(ws: WebSocket) -> None:
                 asyncio.create_task(client_to_sarvam()),
                 asyncio.create_task(sarvam_to_client()),
             ]
-            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            done, pending = await asyncio.wait(
+                tasks,
+                timeout=STREAM_MAX_SECONDS,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
             for task in pending:
                 task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
             for task in done:
                 exc = task.exception()
                 if exc and not isinstance(exc, (WebSocketDisconnect, websockets.ConnectionClosed)):

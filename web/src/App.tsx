@@ -140,11 +140,12 @@ export default function App() {
 
   // 8-state voice session machine
   const [phase, setPhase] = useState<SessionPhase>("IDLE");
+  const [submittingRepeat, setSubmittingRepeat] = useState(false);
   const [notice, setNotice] = useState<BannerNotice | null>(null);
   const [liveTranscript, setLiveTranscript] = useState("");
   const [manualText, setManualText] = useState("");
-  const [bins, setBins] = useState<number[]>(() => Array(56).fill(0));
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const lastElapsedIntRef = useRef(0);
   const [noisyRoom, setNoisyRoom] = useState(false);
   const [micUnavailable, setMicUnavailable] = useState(false);
 
@@ -233,7 +234,7 @@ export default function App() {
     listenerRef.current?.stop();
     streamRef.current?.close();
     recorderRef.current?.stopImmediate();
-    setBins(Array(56).fill(0));
+    signalRef.current?.updateBins([]);
   }, [clearTimers]);
 
   const stopCoachPlayback = useCallback(() => {
@@ -247,6 +248,7 @@ export default function App() {
   }, []);
 
   const playCoachingSequence = useCallback((result: TurnResult) => {
+    const hasReframe = Boolean(result.reframe);
     const steps = [
       {
         text: result.spoken_reply,
@@ -254,7 +256,7 @@ export default function App() {
         rate: 1.0,
         pauseAfterMs: 450,
         onStart: () => setActiveAudio({ role: "coach" }),
-        onEnd: () => setActiveAudio({ role: "idle" }),
+        onEnd: () => setActiveAudio({ role: hasReframe ? "pause" : "idle" }),
       },
     ];
     if (result.reframe) {
@@ -529,6 +531,7 @@ export default function App() {
 
       playFieldTone("stop", soundEnabled);
 
+      setSubmittingRepeat(isRepeat);
       setPhase("THINKING");
       setNotice(null);
 
@@ -620,6 +623,7 @@ export default function App() {
       speechStartedAtRef.current = null;
       setLiveTranscript("");
       setManualText("");
+      lastElapsedIntRef.current = 0;
       setElapsedSeconds(0);
       setNoisyRoom(false);
       setMicUnavailable(false);
@@ -717,8 +721,19 @@ export default function App() {
               bins: spectrum,
               elapsedSeconds: sec,
             }) => {
-              setBins(spectrum);
-              setElapsedSeconds(sec);
+              signalRef.current?.updateBins(spectrum);
+              const bar = transportProgressRef.current;
+              if (bar) {
+                gsap.set(bar, {
+                  scaleX: Math.max(0, Math.min(1, sec / 30)),
+                  autoAlpha: 1,
+                });
+              }
+              const secInt = Math.floor(sec);
+              if (secInt !== lastElapsedIntRef.current) {
+                lastElapsedIntRef.current = secInt;
+                setElapsedSeconds(secInt);
+              }
             },
             onPcm16kChunk: (pcm16) => {
               streamRef.current?.sendPcm(pcm16);
@@ -863,7 +878,7 @@ export default function App() {
     });
 
     return () => monitor.stopImmediate();
-  }, [handleBargeIn, monitoringPlayback, phase]);
+  }, [handleBargeIn, monitoringPlayback]);
 
   // Run a bundled clip for the selected comfort language.
   const runBundledSample = useCallback(
@@ -878,6 +893,7 @@ export default function App() {
       replaceOriginalUrl(clip.url);
       replaceRepeatUrl(null);
       setNotice(null);
+      setSubmittingRepeat(false);
       setPhase("THINKING");
 
       try {
@@ -1040,20 +1056,23 @@ export default function App() {
     { scope: shellRef, dependencies: [phase], revertOnUpdate: true }
   );
 
-  // 30-second clip progress rail on Transport Bar (GPU scaleX)
+  // 30-second clip progress rail on Transport Bar (GPU scaleX, updated live in onFrame)
   useEffect(() => {
     const bar = transportProgressRef.current;
     if (!bar) return;
     const active = phase === "LISTENING" || phase === "REPEAT_LISTEN";
-    const ratio = active ? Math.max(0, Math.min(1, elapsedSeconds / 30)) : 0;
-    gsap.to(bar, {
-      scaleX: ratio,
-      autoAlpha: active ? 1 : 0,
-      duration: active ? 0.14 : 0.18,
-      ease: "none",
-      overwrite: "auto",
-    });
-  }, [elapsedSeconds, phase]);
+    if (!active) {
+      gsap.to(bar, {
+        scaleX: 0,
+        autoAlpha: 0,
+        duration: 0.18,
+        ease: "none",
+        overwrite: "auto",
+      });
+    } else {
+      gsap.set(bar, { scaleX: 0, autoAlpha: 1 });
+    }
+  }, [phase]);
 
   // Notice entrance
   useGSAP(
@@ -1230,7 +1249,7 @@ export default function App() {
                     {phase === "REPEAT_LISTEN"
                       ? `TAKE 02 / ENGLISH REPEAT · QUESTION ${qNumStr} OF ${qTotalStr}`
                       : phase === "THINKING"
-                      ? `TAKE 01 / PROCESSING · QUESTION ${qNumStr} OF ${qTotalStr}`
+                      ? `TAKE ${submittingRepeat ? "02" : "01"} / PROCESSING · QUESTION ${qNumStr} OF ${qTotalStr}`
                       : `${activeTrackLabel} / QUESTION ${qNumStr} OF ${qTotalStr}`}
                   </span>
                   <span className="font-mono-meta text-[12px]" style={{ color: "var(--text-muted)" }}>
@@ -1324,7 +1343,6 @@ export default function App() {
                 <VoiceSignal
                   ref={signalRef}
                   phase={phase}
-                  bins={bins}
                   noisy={noisyRoom}
                   height={120}
                 />
@@ -1361,6 +1379,12 @@ export default function App() {
                           type="text"
                           value={manualText}
                           onChange={(e) => setManualText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.shiftKey) {
+                              e.preventDefault();
+                              void submitCapturedAnswer(phase === "REPEAT_LISTEN");
+                            }
+                          }}
                           placeholder="Type answer…"
                           className="h-11 flex-1 rounded-[6px] border px-3 text-[15px]"
                           style={{
@@ -1673,7 +1697,6 @@ export default function App() {
               <>
                 <VoiceSignal
                   phase={activeAudio.role !== "idle" ? "COACHING" : "IDLE"}
-                  bins={bins}
                   height={64}
                   compact
                 />

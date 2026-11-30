@@ -80,6 +80,7 @@ export type PlaybackRate = 0.75 | 1.0;
 
 export type ActiveAudioState =
   | { role: "idle" }
+  | { role: "pause" }
   | { role: "coach" }
   | { role: "reframe" }
   | { role: "sentence"; index: number }

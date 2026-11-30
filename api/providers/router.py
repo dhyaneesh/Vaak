@@ -1,4 +1,5 @@
 import asyncio
+from collections import OrderedDict
 import logging
 import os
 
@@ -14,6 +15,30 @@ from schemas import (
 )
 
 logger = logging.getLogger(__name__)
+TTS_CACHE_MAX_ITEMS = 128
+_TTS_CACHE: OrderedDict[tuple[str, str], str] = OrderedDict()
+
+
+def clear_tts_cache() -> None:
+    _TTS_CACHE.clear()
+
+
+def _tts_cache_get(mode: str, text: str) -> str | None:
+    cache_key = (mode, text)
+    cached = _TTS_CACHE.get(cache_key)
+    if cached is not None:
+        _TTS_CACHE.move_to_end(cache_key)
+    return cached
+
+
+def _tts_cache_set(mode: str, text: str, audio: str | None) -> None:
+    if not audio:
+        return
+    cache_key = (mode, text)
+    _TTS_CACHE[cache_key] = audio
+    _TTS_CACHE.move_to_end(cache_key)
+    while len(_TTS_CACHE) > TTS_CACHE_MAX_ITEMS:
+        _TTS_CACHE.popitem(last=False)
 
 
 def sarvam_key(request_key: str | None) -> str:
@@ -86,16 +111,25 @@ async def synthesize_phrase(
     cleaned = text.strip()
     key = sarvam_key(request_key)
     if key:
+        cached = _tts_cache_get("cloud", cleaned)
+        if cached is not None:
+            return TtsResponse(mode_used="cloud", audio_base64=cached)
         try:
             async with asyncio.timeout(8), sarvam.client(key) as http:
                 audio = await sarvam.synthesize(http, cleaned)
+                _tts_cache_set("cloud", cleaned, audio)
                 return TtsResponse(mode_used="cloud", audio_base64=audio)
         except httpx.HTTPStatusError as error:
             logger.warning("Sarvam %s returned HTTP %d. Using local TTS.",
                            error.request.url.path, error.response.status_code)
         except (httpx.RequestError, TimeoutError, ValueError, KeyError, IndexError, TypeError) as error:
             logger.warning("Sarvam phrase TTS failed (%s). Using local TTS.", type(error).__name__)
+
+    cached_local = _tts_cache_get("local", cleaned)
+    if cached_local is not None:
+        return TtsResponse(mode_used="local", audio_base64=cached_local)
     audio = await local_fallback.synthesize(cleaned)
+    _tts_cache_set("local", cleaned, audio)
     return TtsResponse(mode_used="local", audio_base64=audio)
 
 
