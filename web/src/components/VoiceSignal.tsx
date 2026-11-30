@@ -5,11 +5,11 @@ import { phaseToLed, StatusLED } from "./StatusLED";
 
 export interface VoiceSignalHandle {
   playBargeInCut: () => void;
+  updateBins: (bins: number[]) => void;
 }
 
 interface VoiceSignalProps {
   phase: SessionPhase;
-  bins: number[]; // 56 real microphone amplitude bins [0..1]
   noisy?: boolean;
   height?: number;
   compact?: boolean;
@@ -18,9 +18,13 @@ interface VoiceSignalProps {
 const BAR_COUNT = 56;
 
 export const VoiceSignal = forwardRef<VoiceSignalHandle, VoiceSignalProps>(
-  function VoiceSignal({ phase, bins, noisy = false, height = 116, compact = false }, ref) {
+  function VoiceSignal({ phase, noisy = false, height = 116, compact = false }, ref) {
     const barsRef = useRef<(HTMLSpanElement | null)[]>([]);
     const cutLockRef = useRef(false);
+    const phaseRef = useRef<SessionPhase>(phase);
+    const noisyRef = useRef<boolean>(noisy);
+    phaseRef.current = phase;
+    noisyRef.current = noisy;
 
     useImperativeHandle(ref, () => ({
       playBargeInCut() {
@@ -50,12 +54,41 @@ export const VoiceSignal = forwardRef<VoiceSignalHandle, VoiceSignalProps>(
             overwrite: "auto",
           });
       },
+      updateBins(nextBins: number[]) {
+        const curPhase = phaseRef.current;
+        if ((curPhase !== "LISTENING" && curPhase !== "REPEAT_LISTEN") || cutLockRef.current) {
+          return;
+        }
+        const bars = barsRef.current.filter(Boolean) as HTMLSpanElement[];
+        if (!bars.length) return;
+        const isNoisy = noisyRef.current;
+        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        for (let i = 0; i < bars.length; i++) {
+          const amp = nextBins[i] ?? 0;
+          bars[i].classList.toggle("signal-bar--rec", !isNoisy && amp > 0.08);
+        }
+        gsap.to(bars, {
+          scaleY: (i: number) => {
+            const v = nextBins[i] ?? 0;
+            return Math.max(0.045, Math.min(1, v * 1.15));
+          },
+          duration: reduced ? 0 : 0.09,
+          ease: "power2.out",
+          overwrite: "auto",
+        });
+      },
     }));
 
     // Non-recording states: flat idle hairline, 1.2s segmented processing scanner, or gentle speaking envelope
     useEffect(() => {
-      if (phase === "LISTENING" || phase === "REPEAT_LISTEN") return;
       const bars = barsRef.current.filter(Boolean) as HTMLSpanElement[];
+      if (phase === "LISTENING" || phase === "REPEAT_LISTEN") {
+        if (noisy) {
+          for (const bar of bars) bar.classList.remove("signal-bar--rec");
+        }
+        return;
+      }
+      for (const bar of bars) bar.classList.remove("signal-bar--rec");
       if (!bars.length) return;
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -104,24 +137,7 @@ export const VoiceSignal = forwardRef<VoiceSignalHandle, VoiceSignalProps>(
       }, 110);
 
       return () => window.clearInterval(timer);
-    }, [phase]);
-
-    // Real live microphone signal during LISTENING / REPEAT_LISTEN (never fabricated)
-    useEffect(() => {
-      if ((phase !== "LISTENING" && phase !== "REPEAT_LISTEN") || cutLockRef.current) return;
-      const bars = barsRef.current.filter(Boolean) as HTMLSpanElement[];
-      if (!bars.length) return;
-      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      gsap.to(bars, {
-        scaleY: (i: number) => {
-          const v = bins[i] ?? 0;
-          return Math.max(0.045, Math.min(1, v * 1.15));
-        },
-        duration: reduced ? 0 : 0.09,
-        ease: "power2.out",
-        overwrite: "auto",
-      });
-    }, [bins, phase]);
+    }, [noisy, phase]);
 
     const led = phaseToLed(phase);
     const isRec = phase === "LISTENING" || phase === "REPEAT_LISTEN";
@@ -149,13 +165,8 @@ export const VoiceSignal = forwardRef<VoiceSignalHandle, VoiceSignalProps>(
           aria-label={`Vaak voice signal — ${led.label.toLowerCase()}`}
         >
           {Array.from({ length: BAR_COUNT }).map((_, i) => {
-            const amp = bins[i] ?? 0;
             const toneClass = noisy
               ? "signal-bar--warn"
-              : isRec
-              ? amp > 0.08
-                ? "signal-bar--rec"
-                : ""
               : isSpeaking || isProc
               ? "signal-bar--brass"
               : "";

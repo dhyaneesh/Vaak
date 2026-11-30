@@ -168,8 +168,11 @@ export async function fetchPhraseAudio(text: string): Promise<string | null> {
         body: JSON.stringify({ text: key.slice(0, 400) }),
       });
       const data = await parseResponse<{ mode_used: string; audio_base64: string | null }>(res);
-      phraseAudioCache.set(key, data.audio_base64 ?? null);
-      return data.audio_base64 ?? null;
+      const audio = data.audio_base64 ?? null;
+      if (audio) {
+        phraseAudioCache.set(key, audio);
+      }
+      return audio;
     } catch {
       return null;
     } finally {

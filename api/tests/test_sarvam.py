@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 import wave
@@ -5,9 +6,11 @@ import wave
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
+import main
 from main import app
-from providers import local_fallback, sarvam
+from providers import local_fallback, router, sarvam
 
 client = TestClient(app)
 ANSWER = {"track": "dsa", "question_id": "hash-map", "transcript": "The hash function selects a bucket."}
@@ -24,6 +27,7 @@ def make_wav(seconds: int = 1) -> bytes:
 @pytest.fixture
 def mock_sarvam(monkeypatch):
     def install(handler):
+        router.clear_tts_cache()
         monkeypatch.setattr(sarvam, "client", lambda key: httpx.AsyncClient(
             base_url="https://api.sarvam.ai",
             transport=httpx.MockTransport(handler),
@@ -33,6 +37,7 @@ def mock_sarvam(monkeypatch):
     async def unavailable(_text):
         return None
 
+    router.clear_tts_cache()
     monkeypatch.setattr(local_fallback, "synthesize", unavailable)
     monkeypatch.setenv("SARVAM_API_KEY", "test-env-key")
     return install
@@ -86,7 +91,11 @@ def test_cloud_wav_contract_and_request_key(mock_sarvam):
 
 
 def test_cloud_phrase_tts_and_fallback(mock_sarvam):
+    calls = 0
+
     def upstream_ok(request):
+        nonlocal calls
+        calls += 1
         assert request.url.path == "/text-to-speech"
         body = json.loads(request.content)
         assert body["model"] == "bulbul:v4-flash"
@@ -99,10 +108,45 @@ def test_cloud_phrase_tts_and_fallback(mock_sarvam):
     assert ok_res.status_code == 200
     assert ok_res.json() == {"mode_used": "cloud", "audio_base64": "TE9H"}
 
+    # Second identical request is served from the server-side cache
+    cached_res = client.post("/api/tts", json={"text": "logarithmic"})
+    assert cached_res.status_code == 200
+    assert cached_res.json() == {"mode_used": "cloud", "audio_base64": "TE9H"}
+    assert calls == 1
+
     mock_sarvam(lambda _req: httpx.Response(503))
     fb_res = client.post("/api/tts", json={"text": "logarithmic"})
     assert fb_res.status_code == 200
     assert fb_res.json() == {"mode_used": "local", "audio_base64": None}
+
+
+def test_stt_stream_respects_max_duration(monkeypatch):
+    monkeypatch.setenv("SARVAM_API_KEY", "test-env-key")
+    monkeypatch.setattr(main, "STREAM_MAX_SECONDS", 0.05)
+
+    class IdleUpstream:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def send(self, _payload):
+            return None
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            await asyncio.sleep(10)
+            raise StopAsyncIteration
+
+    monkeypatch.setattr(main.websockets, "connect", lambda *args, **kwargs: IdleUpstream())
+
+    with client.websocket_connect("/api/stt/stream?language_code=hi-IN") as ws:
+        assert ws.receive_json() == {"type": "ready"}
+        with pytest.raises(WebSocketDisconnect):
+            ws.receive_json()
 
 
 @pytest.mark.parametrize("status", [429, 503])

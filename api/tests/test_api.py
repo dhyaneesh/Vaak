@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from main import app
-from providers import local_fallback
+from providers import local_fallback, router
 
 client = TestClient(app)
 QUESTION = {"track": "dsa", "question_id": "hash-map"}
@@ -14,6 +14,7 @@ QUESTION = {"track": "dsa", "question_id": "hash-map"}
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
     monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    router.clear_tts_cache()
 
     async def unavailable(_text):
         return None
@@ -46,10 +47,31 @@ def test_turn():
     assert result["reframe_audio_base64"] is None
 
 
-def test_tts_endpoint_local_and_validation():
-    ok_res = client.post("/api/tts", json={"text": "logarithmic"})
-    assert ok_res.status_code == 200
-    assert ok_res.json() == {"mode_used": "local", "audio_base64": None}
+def test_tts_endpoint_local_and_validation(monkeypatch):
+    calls = 0
+
+    async def flaky_tts(_text):
+        nonlocal calls
+        calls += 1
+        return None if calls == 1 else "TE9D"
+
+    monkeypatch.setattr(local_fallback, "synthesize", flaky_tts)
+
+    # First call returns None and must NOT be cached
+    first_res = client.post("/api/tts", json={"text": "logarithmic"})
+    assert first_res.status_code == 200
+    assert first_res.json() == {"mode_used": "local", "audio_base64": None}
+
+    # Second call succeeds and populates cache
+    second_res = client.post("/api/tts", json={"text": "logarithmic"})
+    assert second_res.status_code == 200
+    assert second_res.json() == {"mode_used": "local", "audio_base64": "TE9D"}
+
+    # Third call hits cache without calling local_fallback.synthesize again
+    third_res = client.post("/api/tts", json={"text": "logarithmic"})
+    assert third_res.status_code == 200
+    assert third_res.json() == {"mode_used": "local", "audio_base64": "TE9D"}
+    assert calls == 2
 
     bad_res = client.post("/api/tts", json={"text": "   "})
     assert bad_res.status_code == 422

@@ -51,10 +51,12 @@ export function CodeSwitchedText({ text, tokens, muted = false }: CodeSwitchedTe
     <p
       ref={wrapRef}
       className="m-0 text-[18px] leading-[1.6]"
-      style={{ color: muted ? "var(--muted)" : "var(--ink)" }}
+      style={{ color: muted ? "var(--text-secondary)" : "var(--text-primary)" }}
     >
       {parts.map((part, idx) => {
-        const match = part.match(/^([^\p{L}\p{N}]*)([\p{L}\p{N}’'-]+)([^\p{L}\p{N}]*)$/u);
+        const match = part.match(
+          /^([^\p{L}\p{N}\p{M}]*)([\p{L}\p{N}\p{M}’'-]+)([^\p{L}\p{N}\p{M}]*)$/u
+        );
         if (match && tokenSet.has(match[2].toLowerCase())) {
           const [, lead, word, trail] = match;
           return (
